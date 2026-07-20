@@ -122,6 +122,9 @@ router.post('/send-signup-otp', signupLimiter, async (req, res) => {
         <td align="center">
           <table cellpadding="0" cellspacing="0" border="0" style="max-width: 500px; width: 100%; background-color: #121319; border: 1px solid rgba(255,255,255,0.08); border-radius: 20px; text-align: center; box-shadow: 0 25px 50px -12px rgba(0,0,0,0.7); overflow: hidden;">
             <tr>
+              <td style="height: 1px; background: linear-gradient(90deg, transparent, rgba(255,255,255,0.2), transparent); font-size: 1px; line-height: 1px;">&nbsp;</td>
+            </tr>
+            <tr>
               <td style="padding: 32px 20px;">
                 <div style="margin-bottom: 24px;">
                   <img src="https://res.cloudinary.com/durcxd0dn/image/upload/v1736683562/cropped_circle_image_no7c6p.png" alt="MakeChat Logo" style="width: 56px; height: 56px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.1); padding: 4px; box-shadow: 0 0 20px rgba(255,255,255,0.05);">
