@@ -11,8 +11,8 @@ const userSchema = new mongoose.Schema({
   createdAt: { type: Date, default: Date.now }
 });
 
-userSchema.pre('save', async function(next) {
-  if (!this.isModified('password') || !this.password) return next();
+userSchema.pre('save', async function() {
+  if (!this.isModified('password') || !this.password) return;
   
   this.password = await bcrypt.hash(this.password, 10);
   
@@ -20,8 +20,6 @@ userSchema.pre('save', async function(next) {
     // Subtract 1000ms to ensure the token is created *after* this timestamp if they login immediately
     this.passwordChangedAt = Date.now() - 1000; 
   }
-  
-  next();
 });
 
 userSchema.methods.comparePassword = async function(password) {

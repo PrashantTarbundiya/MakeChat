@@ -160,8 +160,8 @@ export const ForgotPassword = () => {
           <span className="text-2xl font-bold text-white">MakeChat</span>
         </div>
         <h2 className="text-3xl font-bold mb-6 text-center text-white">Reset Password</h2>
-        {error && <div className="bg-red-500/10 border border-red-500/50 text-red-400 p-3 rounded-lg mb-4">{error}</div>}
         
+
         {step === 1 && (
           <form onSubmit={handleRequestOtp} className="space-y-4">
             <p className="text-gray-400 text-sm mb-4">Enter your email address and we'll send you an OTP to reset your password.</p>
