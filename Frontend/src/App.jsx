@@ -901,7 +901,7 @@ function App({ user, isShared = false }) {
   return (
     <div className="flex w-full h-screen bg-black overflow-hidden relative">
       <Spotlight />
-      <Toaster position="top-center" toastOptions={{ style: { background: '#1F2023', color: '#fff' } }} />
+
       <Header 
         sidebarOpen={sidebarOpen} 
         setSidebarOpen={setSidebarOpen} 

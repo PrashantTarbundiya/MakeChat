@@ -6,7 +6,6 @@ import { jwtDecode } from 'jwt-decode';
 export const Login = ({ onLogin }) => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [error, setError] = useState('');
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -25,12 +24,10 @@ export const Login = ({ onLogin }) => {
         toast.success('Login successful!');
         onLogin(data.user);
       } else {
-        setError(data.error);
         toast.remove();
         toast.error(data.error);
       }
     } catch (err) {
-      setError('Login failed');
       toast.remove();
       toast.error('Login failed');
     }
@@ -44,7 +41,6 @@ export const Login = ({ onLogin }) => {
           <span className="text-2xl font-bold text-white">MakeChat</span>
         </div>
         <h2 className="text-3xl font-bold mb-6 text-center text-white">Welcome Back</h2>
-        {error && <div className="bg-red-500/10 border border-red-500/50 text-red-400 p-3 rounded-lg mb-4">{error}</div>}
         <form onSubmit={handleSubmit} className="space-y-4">
           <input
             type="email"
@@ -62,6 +58,15 @@ export const Login = ({ onLogin }) => {
             className="w-full px-4 py-3 bg-[#2A2A2A] border border-gray-600 rounded-lg text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
             required
           />
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => window.location.href = '/forgot-password'}
+              className="text-sm text-blue-400 hover:text-blue-300 font-medium transition-colors"
+            >
+              Forgot Password?
+            </button>
+          </div>
           <button type="submit" className="w-full bg-blue-600 text-white py-3 rounded-lg hover:bg-blue-700 transition-colors font-medium">
             Login
           </button>

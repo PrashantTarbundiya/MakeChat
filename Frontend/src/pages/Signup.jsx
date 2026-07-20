@@ -7,7 +7,6 @@ export const Signup = ({ onSignup }) => {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [error, setError] = useState('');
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -26,12 +25,10 @@ export const Signup = ({ onSignup }) => {
         toast.success('Account created successfully!');
         onSignup(data.user);
       } else {
-        setError(data.error || 'Signup failed');
         toast.remove();
         toast.error(data.error || 'Signup failed');
       }
     } catch (err) {
-      setError('Server error. Make sure backend is running.');
       toast.remove();
       toast.error('Server error');
     }
@@ -45,7 +42,6 @@ export const Signup = ({ onSignup }) => {
           <span className="text-2xl font-bold text-white">MakeChat</span>
         </div>
         <h2 className="text-3xl font-bold mb-6 text-center text-white">Create Account</h2>
-        {error && <div className="bg-red-500/10 border border-red-500/50 text-red-400 p-3 rounded-lg mb-4">{error}</div>}
         <form onSubmit={handleSubmit} className="space-y-4">
           <input
             type="text"

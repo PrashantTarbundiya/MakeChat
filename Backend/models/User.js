@@ -7,12 +7,21 @@ const userSchema = new mongoose.Schema({
   name: { type: String, required: true },
   avatar: { type: String, default: 'https://res.cloudinary.com/durcxd0dn/image/upload/v1764685235/Gemini_Generated_Image_gbor5vgbor5vgbor_2_hxkfgg.png' },
   googleId: { type: String, unique: true, sparse: true },
+  passwordChangedAt: { type: Date },
   createdAt: { type: Date, default: Date.now }
 });
 
-userSchema.pre('save', async function() {
-  if (!this.isModified('password') || !this.password) return;
+userSchema.pre('save', async function(next) {
+  if (!this.isModified('password') || !this.password) return next();
+  
   this.password = await bcrypt.hash(this.password, 10);
+  
+  if (!this.isNew) {
+    // Subtract 1000ms to ensure the token is created *after* this timestamp if they login immediately
+    this.passwordChangedAt = Date.now() - 1000; 
+  }
+  
+  next();
 });
 
 userSchema.methods.comparePassword = async function(password) {
