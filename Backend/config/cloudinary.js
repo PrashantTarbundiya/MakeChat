@@ -1,9 +1,12 @@
 import { v2 as cloudinary } from 'cloudinary';
+import dotenv from 'dotenv';
 
-cloudinary.config({
-  cloud_name: 'durcxd0dn',
-  api_key: '626233646134173',
-  api_secret: '6pYKiKDKC5V-BU2NSrgGEvmWwZ4'
+dotenv.config();
+
+cloudinary.config({ 
+  cloud_name: process.env.CLOUDINARY_CLOUD_NAME, 
+  api_key: process.env.CLOUDINARY_API_KEY, 
+  api_secret: process.env.CLOUDINARY_API_SECRET 
 });
 
 export default cloudinary;
