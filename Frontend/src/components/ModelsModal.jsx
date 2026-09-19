@@ -17,8 +17,7 @@ export const ModelsModal = ({ isOpen, onClose, onSelectModel }) => {
       models: [
         { id: 'bytez-image', name: 'Image Generation', desc: 'Generate vivid images purely from text', Icon: ImageIcon, color: 'text-pink-400', glow: 'group-hover:shadow-[0_0_20px_rgba(244,114,182,0.15)] group-hover:border-pink-500/40' },
         { id: 'bytez-video', name: 'Video Generation', desc: 'Render complete AI video scenes', Icon: Film, color: 'text-rose-400', glow: 'group-hover:shadow-[0_0_20px_rgba(251,113,133,0.15)] group-hover:border-rose-500/40' },
-        { id: 'bytez-audio', name: 'Audio Generation', desc: 'Synthesize speech and crisp vocal effects', Icon: Mic, color: 'text-cyan-400', glow: 'group-hover:shadow-[0_0_20px_rgba(34,211,238,0.15)] group-hover:border-cyan-500/40' },
-        { id: 'bytez-music', name: 'Music Generation', desc: 'Compose entire musical orchestrations', Icon: Music, color: 'text-amber-400', glow: 'group-hover:shadow-[0_0_20px_rgba(251,191,36,0.15)] group-hover:border-amber-500/40' }
+        { id: 'flux-tts', name: 'Audio Generation', desc: 'Synthesize speech and crisp vocal effects', Icon: Mic, color: 'text-cyan-400', glow: 'group-hover:shadow-[0_0_20px_rgba(34,211,238,0.15)] group-hover:border-cyan-500/40' }
       ]
     },
     {

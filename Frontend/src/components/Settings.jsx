@@ -1,21 +1,22 @@
-﻿import { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { X, LogOut, Trash2, BarChart3, Brain, Settings2, Plus } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 
 const MODEL_LABELS = {
-  'llama-maverick': { name: 'Llama Maverick', emoji: '🦙' },
   'gpt-oss': { name: 'GPT OSS', emoji: '🤖' },
-  'llama-scout': { name: 'Llama Scout', emoji: '🦙' },
   'nemotron-super': { name: 'Nemotron 120B', emoji: '🟩' },
   'gemini-pro': { name: 'Gemini Pro', emoji: '♊' },
-  'deepseek': { name: 'DeepSeek V3.2', emoji: '🔍' },
+  'deepseek-v4': { name: 'DeepSeek V4 Flash', emoji: '⚡' },
   'qwen-32b': { name: 'Qwen 32B', emoji: '🧠' },
+
+  'glm-5.2': { name: 'GLM 5.2', emoji: '🌟' },
   'claude-opus': { name: 'Claude Opus 4.5', emoji: '🎵' },
+  'kimi-k3': { name: 'Kimi K3', emoji: '🌙' },
+  'muse-glimmer': { name: 'Muse Glimmer 30B', emoji: '✨' },
   'llm-council': { name: 'LLM Council', emoji: '🏛️' },
   'bytez-image': { name: 'Image Gen', emoji: '🎨' },
   'bytez-video': { name: 'Video Gen', emoji: '🎬' },
-  'bytez-audio': { name: 'Audio Gen', emoji: '🎙️' },
-  'bytez-music': { name: 'Music Gen', emoji: '🎵' },
+  'flux-tts': { name: 'Audio Gen', emoji: '🎙️' }
 };
 
 export const Settings = ({ user, isOpen, setIsOpen, onLogout }) => {

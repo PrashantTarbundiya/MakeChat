@@ -406,7 +406,7 @@ const CustomDivider = () => (
 );
 
 export const PromptInputBox = React.forwardRef((props, ref) => {
-  const { onSend = () => { }, isLoading = false, placeholder = "Type your message here...", className, defaultModel = 'llama-maverick', onStop = () => { }, selectedModel: externalModel } = props;
+  const { onSend = () => { }, isLoading = false, placeholder = "Type your message here...", className, defaultModel = 'nemotron-super', onStop = () => { }, selectedModel: externalModel } = props;
   const [input, setInput] = React.useState("");
   const [files, setFiles] = React.useState([]);
   const [filePreviews, setFilePreviews] = React.useState({});
@@ -447,19 +447,19 @@ export const PromptInputBox = React.forwardRef((props, ref) => {
   }, [showModelDropdown]);
 
   const models = [
-    { id: 'llama-maverick', name: 'Llama Maverick' },
-    { id: 'gpt-oss', name: 'GPT OSS' },
-    { id: 'llama-scout', name: 'Llama Scout' },
     { id: 'nemotron-super', name: 'Nemotron 120B' },
+    { id: 'gpt-oss', name: 'GPT OSS' },
     { id: 'gemini-pro', name: 'Gemini Pro' },
-    { id: 'deepseek', name: 'DeepSeek V3.2' },
+    { id: 'deepseek-v4', name: 'DeepSeek V4 Flash' },
     { id: 'qwen-32b', name: 'Qwen 32B' },
+    { id: 'glm-5.2', name: 'GLM 5.2' },
     { id: 'claude-opus', name: 'Claude Opus 4.5' },
+    { id: 'kimi-k3', name: 'Kimi K3' },
+    { id: 'muse-glimmer', name: 'Muse Glimmer 30B' },
     { id: 'llm-council', name: '🏛️ LLM Council' },
     { id: 'bytez-image', name: 'Image Gen' },
     { id: 'bytez-video', name: 'Video Gen' },
-    { id: 'bytez-audio', name: 'Audio Gen' },
-    { id: 'bytez-music', name: 'Music Gen' }
+    { id: 'flux-tts', name: 'Audio Gen' }
   ];
 
   const SPECIAL_MODEL_LABELS = {

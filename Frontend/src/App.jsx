@@ -25,7 +25,7 @@ function App({ user, isShared = false }) {
   const [messages, setMessages] = useState([]);
   const [currentResponse, setCurrentResponse] = useState('');
   const [currentThinking, setCurrentThinking] = useState('');
-  const [selectedModel, setSelectedModel] = useState('llama-maverick');
+  const [selectedModel, setSelectedModel] = useState('nemotron-super');
   const [editingIndex, setEditingIndex] = useState(null);
   const [editText, setEditText] = useState('');
   const [copiedIndex, setCopiedIndex] = useState(null);
@@ -272,14 +272,16 @@ function App({ user, isShared = false }) {
       const decoder = new TextDecoder();
       let fullResponse = '';
       let thinkingText = '';
-      const isMediaModel = ['bytez-image', 'bytez-video', 'bytez-audio', 'bytez-music'].includes(model);
+      const isMediaModel = ['bytez-image', 'bytez-video', 'bytez-audio', 'bytez-music', 'flux-tts'].includes(model);
+      let streamBuffer = '';
 
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
 
-        const chunk = decoder.decode(value);
-        const lines = chunk.split('\n');
+        streamBuffer += decoder.decode(value, { stream: true });
+        const lines = streamBuffer.split('\n');
+        streamBuffer = lines.pop();
 
         for (const line of lines) {
           if (line.startsWith('data: ')) {

@@ -25,26 +25,27 @@ const bytez = new Bytez(process.env.BYTEZ_API);
 
 const MODELS = {
   'gpt-oss': 'openai/gpt-oss-120b',
-  'llama-maverick': 'meta-llama/llama-4-scout-17b-16e-instruct',
-  'llama-scout': 'meta-llama/llama-4-scout-17b-16e-instruct',
   'nemotron-super': 'nvidia/nemotron-3-super-120b-a12b:free',
   'gemini-pro': 'gemini-pro',
-  'deepseek': 'deepseek/deepseek-v3.2',
+
   'qwen-32b': 'qwen/qwen3-32b',
   'claude-opus': 'anthropic/claude-opus-4-5',
   'llm-council': 'council',
   'bytez-image': 'stabilityai/stable-diffusion-xl-base-1.0',
   'bytez-video': 'ali-vilab/text-to-video-ms-1.7b',
-  'bytez-audio': 'suno/bark-small',
-  'bytez-music': 'facebook/musicgen-stereo-small'
+  'flux-tts': 'deepgram/flux-tts:free',
+  'deepseek-v4': 'deepseek/deepseek-v4-flash-0731:free',
+  'glm-5.2': 'z-ai/glm-5.2:free',
+  'kimi-k3': 'moonshotai/kimi-k3',
+  'muse-glimmer': 'meta/muse-glimmer-30b'
 };
 
-const COUNCIL_MODELS = ['qwen-32b', 'gemini-pro', 'gpt-oss', 'claude-opus'];
-const CHAIRMAN_MODEL = 'deepseek/deepseek-v3.2';
+const COUNCIL_MODELS = ['kimi-k3', 'gpt-oss', 'gemini-pro'];
+const CHAIRMAN_MODEL = 'nvidia/nemotron-3-super-120b-a12b:free';
 
 router.post('/chat', upload.array('files'), async (req, res) => {
   try {
-    const { message, model = 'llama-maverick', history, chatId, userId } = req.body;
+    const { message, model = 'nemotron-super', history, chatId, userId } = req.body;
     const files = req.files;
 
     // Process uploaded files
@@ -332,11 +333,25 @@ USER REQUEST: ${userMessage}`;
             systemInstruction: systemPrompt
           });
           response = result.candidates?.[0]?.content?.parts?.[0]?.text || '';
-        } else if (['gpt-oss', 'qwen-32b', 'claude-opus'].includes(councilModel)) {
+        } else if (['gpt-oss', 'qwen-32b', 'glm-5.2', 'claude-opus', 'deepseek-v4', 'nemotron-super'].includes(councilModel)) {
           const resp = await fetch('https://openrouter.ai/api/v1/chat/completions', {
             method: 'POST',
             headers: { 'Authorization': `Bearer ${process.env.OPENROUTER_API_KEY}`, 'Content-Type': 'application/json' },
             body: JSON.stringify({ model: MODELS[councilModel], messages: [{ role: 'user', content: userMessage }] })
+          });
+          const data = await resp.json();
+          response = data.choices?.[0]?.message?.content || '';
+        } else if (['kimi-k3', 'muse-glimmer'].includes(councilModel)) {
+          const resp = await fetch('https://integrate.api.nvidia.com/v1/chat/completions', {
+            method: 'POST',
+            headers: { 'Authorization': `Bearer ${process.env.NVIDIA_API_KEY}`, 'Accept': 'application/json', 'Content-Type': 'application/json' },
+            body: JSON.stringify({ 
+              model: MODELS[councilModel], 
+              messages: [{ role: 'user', content: userMessage }],
+              max_tokens: councilModel === 'kimi-k3' ? 16384 : 8192,
+              stream: false,
+              ...(councilModel === 'kimi-k3' ? { reasoning_effort: "max" } : {})
+            })
           });
           const data = await resp.json();
           response = data.choices?.[0]?.message?.content || '';
@@ -378,7 +393,7 @@ USER REQUEST: ${userMessage}`;
         if (debater.model === 'gemini-pro') {
           const result = await genAI.models.generateContent({ model: 'gemini-2.5-flash', contents: [{ role: 'user', parts: [{ text: debatePrompt }] }] });
           debate = result.candidates?.[0]?.content?.parts?.[0]?.text || '';
-        } else if (['gpt-oss', 'qwen-32b', 'claude-opus', 'nemotron-super'].includes(debater.model)) {
+        } else if (['gpt-oss', 'qwen-32b', 'glm-5.2', 'claude-opus', 'deepseek-v4', 'nemotron-super'].includes(debater.model)) {
           const resp = await fetch('https://openrouter.ai/api/v1/chat/completions', {
             method: 'POST',
             headers: { 'Authorization': `Bearer ${process.env.OPENROUTER_API_KEY}`, 'Content-Type': 'application/json' },
@@ -386,6 +401,20 @@ USER REQUEST: ${userMessage}`;
               model: MODELS[debater.model], 
               messages: [{ role: 'user', content: debatePrompt }],
               ...(debater.model === 'nemotron-super' ? { reasoning: { enabled: true } } : {})
+            })
+          });
+          const data = await resp.json();
+          debate = data.choices?.[0]?.message?.content || '';
+        } else if (['kimi-k3', 'muse-glimmer'].includes(debater.model)) {
+          const resp = await fetch('https://integrate.api.nvidia.com/v1/chat/completions', {
+            method: 'POST',
+            headers: { 'Authorization': `Bearer ${process.env.NVIDIA_API_KEY}`, 'Accept': 'application/json', 'Content-Type': 'application/json' },
+            body: JSON.stringify({ 
+              model: MODELS[debater.model], 
+              messages: [{ role: 'user', content: debatePrompt }],
+              max_tokens: debater.model === 'kimi-k3' ? 16384 : 8192,
+              stream: false,
+              ...(debater.model === 'kimi-k3' ? { reasoning_effort: "max" } : {})
             })
           });
           const data = await resp.json();
@@ -502,8 +531,59 @@ USER REQUEST: ${userMessage}`;
 `);
       }
     }
+    // Handle NVIDIA text models
+    else if (['kimi-k3', 'muse-glimmer'].includes(model)) {
+      const response = await fetch('https://integrate.api.nvidia.com/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${process.env.NVIDIA_API_KEY}`,
+          'Accept': 'text/event-stream',
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          model: MODELS[model],
+          messages: messages.map(m => {
+            if (typeof m.content === 'string') return { role: m.role, content: m.content };
+            return { role: m.role, content: m.content };
+          }),
+          max_tokens: model === 'kimi-k3' ? 16384 : 8192,
+          stream: true,
+          temperature: 1,
+          top_p: 0.95,
+          ...(model === 'kimi-k3' ? { reasoning_effort: "max" } : {})
+        })
+      });
+      if (!response.ok) {
+        const errorText = await response.text();
+        console.error('NVIDIA API error:', errorText);
+        throw new Error('NVIDIA API error');
+      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const chunk = decoder.decode(value);
+        const lines = chunk.split('\n').filter(line => line.trim().startsWith('data:'));
+        for (const line of lines) {
+          const data = line.replace('data: ', '').trim();
+          if (data === '[DONE]') break;
+          if (!data) continue;
+          try {
+            const parsed = JSON.parse(data);
+            const content = parsed.choices[0]?.delta?.content;
+            if (content) {
+              fullResponse += content;
+              res.write(`data: ${JSON.stringify({ content: fullResponse })}\n\n`);
+            }
+          } catch (e) {
+            console.error('NVIDIA Parse error:', e);
+          }
+        }
+      }
+    }
     // Handle OpenRouter text models
-    else if (['gpt-oss', 'qwen-32b', 'claude-opus', 'deepseek', 'nemotron-super'].includes(model)) {
+    else if (['gpt-oss', 'qwen-32b', 'glm-5.2', 'claude-opus', 'deepseek-v4', 'nemotron-super'].includes(model)) {
       const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
         method: 'POST',
         headers: {
@@ -582,19 +662,36 @@ USER REQUEST: ${userMessage}`;
 
 `);
     }
-    // Handle Bytez Audio Generation
-    else if (model === 'bytez-audio') {
-      res.write(`data: ${JSON.stringify({ content: '<div class="loader-box" style="padding:20px; background:#1F2023; border-radius:12px; border:1px solid #444; text-align:center;"><div style="display:inline-block; width:40px; height:40px; border:4px solid #333; border-top-color:#3b82f6; border-radius:50%; animation:spin 1s linear infinite;"></div><style>@keyframes spin{to{transform:rotate(360deg)}}</style><div style="margin-top:15px; color:#fff; font-weight:500;">🎙️ Generating audio...</div><div style="margin-top:8px; color:#9CA3AF; font-size:14px;">Please wait while we generate audio...</div></div>' })}
-
-`);
+    // Handle Audio Generation (flux-tts)
+    else if (model === 'flux-tts') {
+      res.write(`data: ${JSON.stringify({ content: '<div class="loader-box" style="padding:20px; background:#1F2023; border-radius:12px; border:1px solid #444; text-align:center;"><div style="display:inline-block; width:40px; height:40px; border:4px solid #333; border-top-color:#3b82f6; border-radius:50%; animation:spin 1s linear infinite;"></div><style>@keyframes spin{to{transform:rotate(360deg)}}</style><div style="margin-top:15px; color:#fff; font-weight:500;">🎙️ Generating audio...</div><div style="margin-top:8px; color:#9CA3AF; font-size:14px;">Please wait while we generate audio...</div></div>' })}\n\n`);
       const cleanPrompt = message.replace(/^\[.*?:\s*/, '').replace(/\]$/, '').trim();
-      const bytezModel = bytez.model(MODELS[model]);
-      const { error, output } = await bytezModel.run(cleanPrompt);
-      if (error) throw new Error(error);
-      fullResponse = `<div class="media-container" style="position:relative;"><audio controls src="${output}" style="max-width:100%;"></audio><button data-download data-url="${output}" data-filename="audio.mp3" style="position:absolute; top:10px; right:10px; background:rgba(0,0,0,0.7); padding:8px; border-radius:50%; display:flex; align-items:center; justify-content:center; border:none; cursor:pointer;" title="Download Audio"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg></button></div>`;
-      res.write(`data: ${JSON.stringify({ content: fullResponse })}
+      
+      const response = await fetch('https://openrouter.ai/api/v1/audio/speech', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${process.env.OPENROUTER_API_KEY}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          model: MODELS[model],
+          input: cleanPrompt,
+          voice: "flux-alexis-en",
+          response_format: "mp3"
+        })
+      });
 
-`);
+      if (!response.ok) {
+        throw new Error('Audio generation failed');
+      }
+
+      const arrayBuffer = await response.arrayBuffer();
+      const buffer = Buffer.from(arrayBuffer);
+      const base64Audio = buffer.toString('base64');
+      const audioUrl = `data:audio/mp3;base64,${base64Audio}`;
+
+      fullResponse = `<div class="media-container" style="display:flex; align-items:center; gap:12px; background:#1F2023; padding:12px; border-radius:12px; border:1px solid #444; margin-top:8px;"><audio controls src="${audioUrl}" style="flex:1; min-width:0;"></audio><button data-download data-url="${audioUrl}" data-filename="audio.mp3" style="background:#3b82f6; padding:10px; border-radius:50%; display:flex; align-items:center; justify-content:center; border:none; cursor:pointer; flex-shrink:0; transition:opacity 0.2s;" onmouseover="this.style.opacity='0.8'" onmouseout="this.style.opacity='1'" title="Download Audio"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg></button></div>`;
+      res.write(`data: ${JSON.stringify({ content: fullResponse })}\n\n`);
     }
     // Handle Claude Opus via Bytez
     else if (model === 'claude-opus') {
@@ -630,20 +727,6 @@ USER REQUEST: ${userMessage}`;
 
 `);
     }
-    // Handle Bytez Music Generation
-    else if (model === 'bytez-music') {
-      res.write(`data: ${JSON.stringify({ content: '<div class="loader-box" style="padding:20px; background:#1F2023; border-radius:12px; border:1px solid #444; text-align:center;"><div style="display:inline-block; width:40px; height:40px; border:4px solid #333; border-top-color:#3b82f6; border-radius:50%; animation:spin 1s linear infinite;"></div><style>@keyframes spin{to{transform:rotate(360deg)}}</style><div style="margin-top:15px; color:#fff; font-weight:500;">🎵 Generating music...</div><div style="margin-top:8px; color:#9CA3AF; font-size:14px;">Music generation in progress, please wait...</div></div>' })}
-
-`);
-      const cleanPrompt = message.replace(/^\[.*?:\s*/, '').replace(/\]$/, '').trim();
-      const bytezModel = bytez.model(MODELS[model]);
-      const { error, output } = await bytezModel.run(cleanPrompt);
-      if (error) throw new Error(error);
-      fullResponse = `<div class="media-container" style="position:relative;"><audio controls src="${output}" style="max-width:100%;"></audio><button data-download data-url="${output}" data-filename="music.mp3" style="position:absolute; top:10px; right:10px; background:rgba(0,0,0,0.7); padding:8px; border-radius:50%; display:flex; align-items:center; justify-content:center; border:none; cursor:pointer;" title="Download Music"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg></button></div>`;
-      res.write(`data: ${JSON.stringify({ content: fullResponse })}
-
-`);
-    }
     // Handle Groq models (Text only)
     else {
       const groqConfig = {
@@ -654,7 +737,7 @@ USER REQUEST: ${userMessage}`;
           const textPart = m.content.find(c => c.type === 'text');
           return { role: m.role, content: textPart ? textPart.text : '' };
         }),
-        model: MODELS[model] || MODELS['llama-maverick'],
+        model: MODELS[model] || MODELS['nemotron-super'],
         temperature: model === 'qwen-32b' ? 0.6 : 1,
         max_completion_tokens: 4096,
         top_p: model === 'qwen-32b' ? 0.95 : 1,
