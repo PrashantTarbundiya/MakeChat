@@ -447,7 +447,7 @@ export const PromptInputBox = React.forwardRef((props, ref) => {
   }, [showModelDropdown]);
 
   const models = [
-    { id: 'nemotron-super', name: 'Nemotron 120B' },
+    { id: 'nemotron-super', name: 'Nemotron 550B Ultra' },
     { id: 'gpt-oss', name: 'GPT OSS' },
     { id: 'gemini-pro', name: 'Gemini Pro' },
     { id: 'deepseek-v4', name: 'DeepSeek V4 Flash' },

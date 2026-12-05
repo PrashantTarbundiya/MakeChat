@@ -2,6 +2,7 @@ import express from 'express';
 import multer from 'multer';
 import { Groq } from 'groq-sdk';
 import { GoogleGenAI } from '@google/genai';
+import { OpenRouter } from '@openrouter/sdk';
 import Bytez from 'bytez.js';
 import mammoth from 'mammoth';
 import { createRequire } from 'module';
@@ -21,11 +22,12 @@ const router = express.Router();
 const upload = multer({ storage: multer.memoryStorage() });
 const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
 const genAI = new GoogleGenAI({ apiKey: process.env.GEMINI_API });
+const openrouter = new OpenRouter({ apiKey: process.env.OPENROUTER_API_KEY });
 const bytez = new Bytez(process.env.BYTEZ_API);
 
 const MODELS = {
   'gpt-oss': 'openai/gpt-oss-120b',
-  'nemotron-super': 'nvidia/nemotron-3-super-120b-a12b:free',
+  'nemotron-super': 'nvidia/nemotron-3-ultra-550b-a55b:free',
   'gemini-pro': 'gemini-pro',
 
   'qwen-32b': 'qwen/qwen3-32b',
@@ -33,7 +35,7 @@ const MODELS = {
   'llm-council': 'council',
   'bytez-image': 'stabilityai/stable-diffusion-xl-base-1.0',
   'bytez-video': 'ali-vilab/text-to-video-ms-1.7b',
-  'flux-tts': 'deepgram/flux-tts:free',
+  'flux-tts': 'fish-audio/s3-pro:free',
   'deepseek-v4': 'deepseek/deepseek-v4-flash-0731:free',
   'glm-5.2': 'z-ai/glm-5.2:free',
   'kimi-k3': 'moonshotai/kimi-k3',
@@ -41,7 +43,7 @@ const MODELS = {
 };
 
 const COUNCIL_MODELS = ['kimi-k3', 'gpt-oss', 'gemini-pro'];
-const CHAIRMAN_MODEL = 'nvidia/nemotron-3-super-120b-a12b:free';
+const CHAIRMAN_MODEL = 'nvidia/nemotron-3-ultra-550b-a55b:free';
 
 router.post('/chat', upload.array('files'), async (req, res) => {
   try {
@@ -584,56 +586,41 @@ USER REQUEST: ${userMessage}`;
     }
     // Handle OpenRouter text models
     else if (['gpt-oss', 'qwen-32b', 'glm-5.2', 'claude-opus', 'deepseek-v4', 'nemotron-super'].includes(model)) {
-      const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${process.env.OPENROUTER_API_KEY}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
+      const sdkMessages = messages.map(m => {
+        if (typeof m.content === 'string') return { role: m.role, content: m.content };
+        return {
+          role: m.role,
+          content: m.content.map(part =>
+            part.type === 'image_url' && part.image_url
+              ? { type: 'image_url', imageUrl: part.image_url }
+              : part
+          )
+        };
+      });
+
+      const stream = await openrouter.chat.send({
+        chatRequest: {
           model: MODELS[model],
-          messages: messages.map(m => {
-            if (typeof m.content === 'string') return { role: m.role, content: m.content };
-            return { role: m.role, content: m.content }; // Pass multimodal array exactly as is
-          }),
+          messages: sdkMessages,
           ...(model === 'nemotron-super' ? { reasoning: { enabled: true } } : {}),
           stream: true
-        })
+        }
       });
-      if (!response.ok) {
-        const error = await response.json();
-        throw new Error(error.error?.message || 'OpenRouter API error');
-      }
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        const chunk = decoder.decode(value);
-        const lines = chunk.split('\n').filter(line => line.trim().startsWith('data:'));
-        for (const line of lines) {
-          const data = line.replace('data: ', '').trim();
-          if (data === '[DONE]') break;
-          if (!data) continue;
-          try {
-            const parsed = JSON.parse(data);
-            const content = parsed.choices[0]?.delta?.content;
-            const reasoning = parsed.choices[0]?.delta?.reasoning;
 
-            if (reasoning) {
-              res.write(`data: ${JSON.stringify({ reasoning })}
+      for await (const chunk of stream) {
+        const content = chunk.choices?.[0]?.delta?.content;
+        const reasoning = chunk.choices?.[0]?.delta?.reasoning;
+
+        if (reasoning) {
+          res.write(`data: ${JSON.stringify({ reasoning })}
 
 `);
-            }
-            if (content) {
-              fullResponse += content;
-              res.write(`data: ${JSON.stringify({ content })}
+        }
+        if (content) {
+          fullResponse += content;
+          res.write(`data: ${JSON.stringify({ content })}
 
 `);
-            }
-          } catch (e) {
-            console.error('Parse error:', e, 'Data:', data);
-          }
         }
       }
     }
@@ -666,27 +653,32 @@ USER REQUEST: ${userMessage}`;
     else if (model === 'flux-tts') {
       res.write(`data: ${JSON.stringify({ content: '<div class="loader-box" style="padding:20px; background:#1F2023; border-radius:12px; border:1px solid #444; text-align:center;"><div style="display:inline-block; width:40px; height:40px; border:4px solid #333; border-top-color:#3b82f6; border-radius:50%; animation:spin 1s linear infinite;"></div><style>@keyframes spin{to{transform:rotate(360deg)}}</style><div style="margin-top:15px; color:#fff; font-weight:500;">🎙️ Generating audio...</div><div style="margin-top:8px; color:#9CA3AF; font-size:14px;">Please wait while we generate audio...</div></div>' })}\n\n`);
       const cleanPrompt = message.replace(/^\[.*?:\s*/, '').replace(/\]$/, '').trim();
-      
-      const response = await fetch('https://openrouter.ai/api/v1/audio/speech', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${process.env.OPENROUTER_API_KEY}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
+
+      const stream = await openrouter.tts.createSpeech({
+        speechRequest: {
           model: MODELS[model],
           input: cleanPrompt,
-          voice: "flux-alexis-en",
-          response_format: "mp3"
-        })
+          responseFormat: 'mp3',
+          provider: { only: ['fish-audio'] }
+        }
       });
 
-      if (!response.ok) {
-        throw new Error('Audio generation failed');
+      const reader = stream.getReader();
+      const chunks = [];
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+      }
+      const totalLength = chunks.reduce((sum, c) => sum + c.length, 0);
+      const audioBytes = new Uint8Array(totalLength);
+      let offset = 0;
+      for (const chunk of chunks) {
+        audioBytes.set(chunk, offset);
+        offset += chunk.length;
       }
 
-      const arrayBuffer = await response.arrayBuffer();
-      const buffer = Buffer.from(arrayBuffer);
+      const buffer = Buffer.from(audioBytes);
       const base64Audio = buffer.toString('base64');
       const audioUrl = `data:audio/mp3;base64,${base64Audio}`;
 

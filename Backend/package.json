@@ -11,7 +11,7 @@
     "@google/genai": "^1.30.0",
     "@google/generative-ai": "^0.24.1",
     "@huggingface/inference": "^4.13.4",
-    "@openrouter/sdk": "^0.1.27",
+    "@openrouter/sdk": "^1.5.183",
     "axios": "^1.13.2",
     "bcryptjs": "^3.0.3",
     "bytez.js": "^3.0.0",

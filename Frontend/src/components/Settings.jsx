@@ -4,7 +4,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 
 const MODEL_LABELS = {
   'gpt-oss': { name: 'GPT OSS', emoji: '🤖' },
-  'nemotron-super': { name: 'Nemotron 120B', emoji: '🟩' },
+  'nemotron-super': { name: 'Nemotron 550B Ultra', emoji: '🟩' },
   'gemini-pro': { name: 'Gemini Pro', emoji: '♊' },
   'deepseek-v4': { name: 'DeepSeek V4 Flash', emoji: '⚡' },
   'qwen-32b': { name: 'Qwen 32B', emoji: '🧠' },
