@@ -341,8 +341,14 @@ USER REQUEST: ${userMessage}`;
             headers: { 'Authorization': `Bearer ${process.env.OPENROUTER_API_KEY}`, 'Content-Type': 'application/json' },
             body: JSON.stringify({ model: MODELS[councilModel], messages: [{ role: 'user', content: userMessage }] })
           });
-          const data = await resp.json();
-          response = data.choices?.[0]?.message?.content || '';
+          if (resp.ok) {
+            const data = await resp.json();
+            response = data.choices?.[0]?.message?.content || '';
+          } else {
+            const errText = await resp.text().catch(() => '');
+            console.error(`Council Stage 1 (${councilModel}) failed:`, resp.status, errText);
+            response = `[${councilModel} unavailable: HTTP ${resp.status}]`;
+          }
         } else if (['kimi-k3', 'muse-glimmer'].includes(councilModel)) {
           const resp = await fetch('https://integrate.api.nvidia.com/v1/chat/completions', {
             method: 'POST',
@@ -355,8 +361,14 @@ USER REQUEST: ${userMessage}`;
               ...(councilModel === 'kimi-k3' ? { reasoning_effort: "max" } : {})
             })
           });
-          const data = await resp.json();
-          response = data.choices?.[0]?.message?.content || '';
+          if (resp.ok) {
+            const data = await resp.json();
+            response = data.choices?.[0]?.message?.content || '';
+          } else {
+            const errText = await resp.text().catch(() => '');
+            console.error(`Council Stage 1 (${councilModel}) failed:`, resp.status, errText);
+            response = `[${councilModel} unavailable: HTTP ${resp.status}]`;
+          }
         } else {
           const completion = await groq.chat.completions.create({
             messages: [{ role: 'user', content: userMessage }],
@@ -405,8 +417,14 @@ USER REQUEST: ${userMessage}`;
               ...(debater.model === 'nemotron-super' ? { reasoning: { enabled: true } } : {})
             })
           });
-          const data = await resp.json();
-          debate = data.choices?.[0]?.message?.content || '';
+          if (resp.ok) {
+            const data = await resp.json();
+            debate = data.choices?.[0]?.message?.content || '';
+          } else {
+            const errText = await resp.text().catch(() => '');
+            console.error(`Council Stage 2 (${debater.model}) failed:`, resp.status, errText);
+            debate = `[${debater.model} unavailable: HTTP ${resp.status}]`;
+          }
         } else if (['kimi-k3', 'muse-glimmer'].includes(debater.model)) {
           const resp = await fetch('https://integrate.api.nvidia.com/v1/chat/completions', {
             method: 'POST',
@@ -419,8 +437,14 @@ USER REQUEST: ${userMessage}`;
               ...(debater.model === 'kimi-k3' ? { reasoning_effort: "max" } : {})
             })
           });
-          const data = await resp.json();
-          debate = data.choices?.[0]?.message?.content || '';
+          if (resp.ok) {
+            const data = await resp.json();
+            debate = data.choices?.[0]?.message?.content || '';
+          } else {
+            const errText = await resp.text().catch(() => '');
+            console.error(`Council Stage 2 (${debater.model}) failed:`, resp.status, errText);
+            debate = `[${debater.model} unavailable: HTTP ${resp.status}]`;
+          }
         } else {
           const completion = await groq.chat.completions.create({
             messages: [{ role: 'user', content: debatePrompt }],
@@ -452,6 +476,11 @@ USER REQUEST: ${userMessage}`;
         headers: { 'Authorization': `Bearer ${process.env.OPENROUTER_API_KEY}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ model: CHAIRMAN_MODEL, messages: [{ role: 'user', content: chairmanPrompt }], stream: true })
       });
+
+      if (!chairmanResp.ok || !chairmanResp.body) {
+        const errText = await chairmanResp.text().catch(() => '');
+        throw new Error(`Chairman synthesis failed (${chairmanResp.status}): ${errText.slice(0, 200)}`);
+      }
 
       const reader = chairmanResp.body.getReader();
       const decoder = new TextDecoder();
@@ -971,6 +1000,7 @@ USER REQUEST: ${userMessage}`;
   } catch (error) {
     console.error('Error:', error);
     try {
+      if (res.writableEnded) return;
       if (!res.headersSent) {
         res.setHeader('Content-Type', 'text/event-stream');
       }
@@ -982,7 +1012,7 @@ USER REQUEST: ${userMessage}`;
       res.end();
     } catch (e) {
       console.error('Failed to send error:', e);
-      if (!res.headersSent) {
+      if (!res.headersSent && !res.writableEnded) {
         res.status(500).json({ error: error.message });
       }
     }

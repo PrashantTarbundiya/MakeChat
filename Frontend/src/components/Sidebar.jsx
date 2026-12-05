@@ -2,6 +2,8 @@ import { useState, useEffect, useMemo } from 'react';
 import { Menu, X, Plus, MessageSquare, Settings, Trash2, Edit2, Share2, MoreVertical, Search, Sparkles } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { ModelsModal } from './ModelsModal';
+import { fetchWithRetry } from '../utils/apiFetch';
+import toast from 'react-hot-toast';
 
 // ─── Time-bucket helpers ──────────────────────────────────────────────────────
 function getTimeBucket(dateStr) {
@@ -82,7 +84,7 @@ export const Sidebar = ({ user, onLogout, onNewChat, onSelectChat, currentChatId
       const token = localStorage.getItem('token');
       if (!token) return;
 
-      const response = await fetch(`${import.meta.env.VITE_API_URL}/api/chat/history`, {
+      const response = await fetchWithRetry(`${import.meta.env.VITE_API_URL}/api/chat/history`, {
         headers: { 'Authorization': `Bearer ${token}` }
       });
 
@@ -130,7 +132,7 @@ export const Sidebar = ({ user, onLogout, onNewChat, onSelectChat, currentChatId
     try {
       const token = localStorage.getItem('token');
       if (!token) return;
-      const response = await fetch(`${import.meta.env.VITE_API_URL}/api/chat/${chatId}`, {
+      const response = await fetchWithRetry(`${import.meta.env.VITE_API_URL}/api/chat/${chatId}`, {
         method: 'DELETE',
         headers: { 'Authorization': `Bearer ${token}` }
       });
@@ -141,11 +143,15 @@ export const Sidebar = ({ user, onLogout, onNewChat, onSelectChat, currentChatId
         window.location.href = '/login';
         return;
       }
+      if (!response.ok) {
+        throw new Error(`Failed to delete chat (${response.status})`);
+      }
 
       // Call onNewChat AFTER successful DB deletion to prevent fetchChats() from restoring it
       if (currentChatId === chatId) onNewChat();
     } catch (error) {
       console.error('Failed to delete chat:', error);
+      toast.error('Server is waking up or unavailable — could not delete chat.');
       fetchChats(); // Only re-fetch on actual error
     }
   };

@@ -3,6 +3,7 @@ dotenv.config();
 
 import express from 'express';
 import cors from 'cors';
+import mongoose from 'mongoose';
 import { connectDB } from './config/db.js';
 import aiRoutes from './routes/ai.js';
 import authRoutes from './routes/auth.js';
@@ -17,8 +18,45 @@ const app = express();
 app.set('trust proxy', 1);
 const PORT = process.env.PORT || 8000;
 
-const allowedOrigins = ['http://localhost:5173', 'http://localhost:5174', 'http://localhost:5175', process.env.FRONTEND_URL].filter(Boolean);
-app.use(cors({ origin: allowedOrigins, credentials: true }));
+const normalizeOrigin = (url) => (url || '').trim().replace(/\/+$/, '');
+const envOrigins = (process.env.FRONTEND_URL || '')
+  .split(',')
+  .map(normalizeOrigin)
+  .filter(Boolean);
+
+const allowedOrigins = new Set([
+  'http://localhost:5173',
+  'http://localhost:5174',
+  'http://localhost:5175',
+  'https://make-chat.vercel.app',
+  ...envOrigins
+]);
+
+const isOriginAllowed = (origin) => {
+  if (!origin) return true; // allow non-browser clients / health checks
+  const normalized = normalizeOrigin(origin);
+  if (allowedOrigins.has(normalized)) return true;
+  // Allow Vercel preview deployments for make-chat
+  if (/^https:\/\/make-chat(?:-[a-z0-9-]+)?\.vercel\.app$/i.test(normalized)) return true;
+  return false;
+};
+
+const corsOptions = {
+  origin: (origin, callback) => {
+    if (isOriginAllowed(origin)) {
+      return callback(null, true);
+    }
+    console.warn(`[CORS] Blocked origin: ${origin}`);
+    return callback(null, false);
+  },
+  credentials: true,
+  methods: ['GET', 'HEAD', 'PUT', 'PATCH', 'POST', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
+  optionsSuccessStatus: 204
+};
+
+app.use(cors(corsOptions));
+app.options('*', cors(corsOptions));
 app.use((req, res, next) => {
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
   res.setHeader('Cross-Origin-Embedder-Policy', 'unsafe-none');
@@ -26,6 +64,14 @@ app.use((req, res, next) => {
 });
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
+
+app.get('/health', (req, res) => {
+  res.status(200).json({
+    status: 'ok',
+    dbConnected: mongoose.connection.readyState === 1,
+    uptime: Math.floor(process.uptime())
+  });
+});
 
 app.use('/api/ai', aiRoutes);
 app.use('/api/auth', authRoutes);
@@ -36,6 +82,22 @@ app.use('/api/usage', usageRoutes);
 
 app.get('/', (req, res) => {
   res.json({ message: 'AI Backend Server Running' });
+});
+
+app.use((err, req, res, next) => {
+  console.error('[Server Error]', err);
+  if (res.headersSent) return next(err);
+  res.status(err.status || 500).json({
+    error: err.message || 'Internal Server Error'
+  });
+});
+
+process.on('unhandledRejection', (reason) => {
+  console.error('[Unhandled Rejection]', reason);
+});
+
+process.on('uncaughtException', (err) => {
+  console.error('[Uncaught Exception]', err);
 });
 
 app.listen(PORT, () => {

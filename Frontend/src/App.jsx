@@ -17,6 +17,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { Code2, Palette, Lightbulb, FileText, Sparkles } from "lucide-react";
 
 import toast, { Toaster } from 'react-hot-toast';
+import { fetchWithRetry, warmUpBackend } from "@/utils/apiFetch";
 
 function App({ user, isShared = false }) {
   const { chatId } = useParams();
@@ -46,6 +47,10 @@ function App({ user, isShared = false }) {
   const backgroundCurrentResponseRef = useRef(new Map());
   const backgroundCurrentThinkingRef = useRef(new Map());
   const pendingNewChatRef = useRef(false);
+
+  useEffect(() => {
+    warmUpBackend();
+  }, []);
 
   const handleScrollToMessage = (index) => {
     const el = messageRefs.current[index];
@@ -193,7 +198,7 @@ function App({ user, isShared = false }) {
           mode: isSearch ? 'search' : isThink ? 'think' : isCanvas ? 'canvas' : 'normal',
           filePublicId: uploadedFilePublicId
         };
-        const saveResponse = await fetch(`${import.meta.env.VITE_API_URL}/api/chat/save`, {
+        const saveResponse = await fetchWithRetry(`${import.meta.env.VITE_API_URL}/api/chat/save`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -262,11 +267,20 @@ function App({ user, isShared = false }) {
       }
       files?.forEach(file => formData.append('files', file));
 
-      const response = await fetch(`${import.meta.env.VITE_API_URL}/api/ai/chat`, {
+      const response = await fetchWithRetry(`${import.meta.env.VITE_API_URL}/api/ai/chat`, {
         method: 'POST',
+        headers: token ? { 'Authorization': `Bearer ${token}` } : undefined,
         body: formData,
         signal: abortControllerRef.current.signal,
       });
+
+      if (!response.ok || !response.body) {
+        throw new Error(
+          response.status === 503
+            ? 'Server is waking up or temporarily unavailable (503). Please try again in a few seconds.'
+            : `Request failed with status ${response.status}`
+        );
+      }
 
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
@@ -390,6 +404,22 @@ function App({ user, isShared = false }) {
         setCurrentThinking('');
       } else {
         console.error('Error:', error);
+        const errText = error?.message === 'Failed to fetch'
+          ? 'Backend server is waking up or unreachable. Please retry in a few seconds.'
+          : (error?.message || 'Failed to get response from server.');
+        toast.error(errText);
+        if (activeChatIdRef.current === requestChatId) {
+          setMessages(prev => [...prev, {
+            role: 'assistant',
+            content: `⚠️ ${errText}`,
+            model,
+            mode: isSearch ? 'search' : isThink ? 'think' : isCanvas ? 'canvas' : 'normal',
+            versions: [`⚠️ ${errText}`],
+            currentVersion: 0
+          }]);
+          setCurrentResponse('');
+          setCurrentThinking('');
+        }
       }
     } finally {
       if (activeChatIdRef.current === requestChatId) {
@@ -420,7 +450,7 @@ function App({ user, isShared = false }) {
       const token = localStorage.getItem('token');
       if (!token) return;
 
-      await fetch(`${import.meta.env.VITE_API_URL}/api/chat/save`, {
+      await fetchWithRetry(`${import.meta.env.VITE_API_URL}/api/chat/save`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -472,11 +502,20 @@ function App({ user, isShared = false }) {
         if (requestChatId) formData.append('chatId', requestChatId);
         if (token) formData.append('token', token);
 
-        const response = await fetch(`${import.meta.env.VITE_API_URL}/api/ai/chat`, {
+        const response = await fetchWithRetry(`${import.meta.env.VITE_API_URL}/api/ai/chat`, {
           method: 'POST',
+          headers: token ? { 'Authorization': `Bearer ${token}` } : undefined,
           body: formData,
           signal: abortControllerRef.current.signal,
         });
+
+        if (!response.ok || !response.body) {
+          throw new Error(
+            response.status === 503
+              ? 'Server is waking up or temporarily unavailable (503). Please try again in a few seconds.'
+              : `Request failed with status ${response.status}`
+          );
+        }
 
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
@@ -594,6 +633,7 @@ function App({ user, isShared = false }) {
           setCurrentThinking('');
         } else {
           console.error('Error:', error);
+          toast.error(error?.message === 'Failed to fetch' ? 'Backend server is waking up or unreachable. Please retry.' : (error?.message || 'Regeneration failed.'));
         }
       } finally {
         if (activeChatIdRef.current === requestChatId) {
@@ -710,7 +750,7 @@ function App({ user, isShared = false }) {
         return;
       }
 
-      const response = await fetch(`${import.meta.env.VITE_API_URL}/api/chat/${chatId}`, {
+      const response = await fetchWithRetry(`${import.meta.env.VITE_API_URL}/api/chat/${chatId}`, {
         headers: { 'Authorization': `Bearer ${token}` }
       });
 
@@ -760,10 +800,10 @@ function App({ user, isShared = false }) {
         : messages;
 
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 10000); // 10 second timeout
+      const timeoutId = setTimeout(() => controller.abort(), 30000); // 30 second timeout (handles Render cold starts)
 
       try {
-        const response = await fetch(`${import.meta.env.VITE_API_URL}/api/chat/save`, {
+        const response = await fetchWithRetry(`${import.meta.env.VITE_API_URL}/api/chat/save`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -775,7 +815,7 @@ function App({ user, isShared = false }) {
             title: messages[0]?.content.slice(0, 50) || 'New Chat'
           }),
           signal: controller.signal
-        });
+        }, { retries: 2, baseDelayMs: 1500 });
         clearTimeout(timeoutId);
 
         if (response.status === 401) {

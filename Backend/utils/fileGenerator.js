@@ -1,4 +1,4 @@
-﻿import { marked } from 'marked';
+import { marked } from 'marked';
 import { default as HTMLToDOCX } from 'html-to-docx';
 import puppeteer from 'puppeteer';
 
@@ -31,11 +31,18 @@ export const generateFileBuffer = async (markdownContent, fileType) => {
       try {
         browser = await puppeteer.launch({
           headless: true,
-          args: ['--no-sandbox', '--disable-setuid-sandbox']
+          args: [
+            '--no-sandbox',
+            '--disable-setuid-sandbox',
+            '--disable-dev-shm-usage',
+            '--disable-gpu',
+            '--no-zygote'
+          ]
         });
         const page = await browser.newPage();
-        await page.setContent(htmlContent, { waitUntil: 'networkidle0' });
+        await page.setContent(htmlContent, { waitUntil: 'networkidle0', timeout: 30000 });
         const pdfBuffer = await page.pdf({ format: 'A4', printBackground: true, margin: { top: '20px', bottom: '20px', left: '20px', right: '20px' } });
+        await page.close();
         return { buffer: Buffer.from(pdfBuffer), mimetype: 'application/pdf' };
       } finally {
         if (browser) await browser.close();
