@@ -4,23 +4,29 @@ import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 import 'katex/dist/katex.min.css';
 import katex from 'katex';
-import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import { Copy, Check, ChevronDown, ChevronRight, X, Maximize2, ZoomIn, ZoomOut, Download, Maximize, Sun, Moon, ArrowUp } from 'lucide-react';
-import { useState, useEffect, useRef } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import mermaid from 'mermaid';
-import { ChartView } from './Charts';
-import { ThreeView } from './ThreeView';
+import { useState, useEffect, useMemo, useCallback, useRef, lazy, Suspense } from 'react';
+import { motion as Motion, AnimatePresence } from 'framer-motion';
 import Papa from 'papaparse';
 import DataTable, { createTheme } from 'react-data-table-component';
 import { MapContainer, TileLayer, Marker, Popup } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
-import ReactPlayer from 'react-player';
 import L from 'leaflet';
 import { FileDownloadButton } from './FileDownloadButton';
-import { generateCSV, generateJSON, generateXML, generateText, generateHTML, generateMarkdown, generateYAML, generatePDF } from '../utils/fileGenerators';
 import { BentoDashboard } from './BentoDashboard';
+
+function deferred(load) {
+  const Component = lazy(load);
+  return function DeferredRenderer(props) {
+    return <Suspense fallback={<span role="status">Loading…</span>}><Component {...props} /></Suspense>;
+  };
+}
+
+const ChartView = deferred(() => import('./Charts'));
+const ThreeView = deferred(() => import('./ThreeView').then(m => ({ default: m.ThreeView })));
+const ReactPlayer = deferred(() => import('react-player'));
+const SyntaxHighlighter = deferred(() => import('react-syntax-highlighter').then(m => ({ default: m.Prism })));
 
 delete L.Icon.Default.prototype._getIconUrl;
 L.Icon.Default.mergeOptions({
@@ -183,10 +189,15 @@ const MapEmbedRenderer = ({ jsonString }) => {
   let mapData;
   try {
     mapData = JSON.parse(jsonString);
-  } catch (e) {
+  } catch {
     return <div className="text-red-400 text-sm">Failed to parse map data JSON.</div>;
   }
 
+  if (!mapData) return null;
+  return <LocationMap key={jsonString} mapData={mapData} />;
+};
+
+const LocationMap = ({ mapData }) => {
   const { lat: aiLat, lng: aiLng, zoom: aiZoom = 13, markers: aiMarkers = [], query } = mapData;
 
   const [geoData, setGeoData] = useState(null);
@@ -302,7 +313,7 @@ const MathBlock = ({ math, inline = false }) => {
 
 /* Try to parse potentially-malformed JSON from LLM */
 const parseChartJSON = (raw) => {
-  try { return JSON.parse(raw); } catch { }
+  try { return JSON.parse(raw); } catch { /* Try normalizing malformed JSON below. */ }
 
   // Remove JS comments, trailing commas, unquoted keys
   let cleaned = raw
@@ -314,8 +325,7 @@ const parseChartJSON = (raw) => {
   // Normalize single quotes to double quotes
   cleaned = cleaned.replace(/'/g, '"');
 
-  try { return JSON.parse(cleaned); } catch { }
-  return null;
+  try { return JSON.parse(cleaned); } catch { return null; }
 };
 
 const ChartBlockRenderer = ({ codeString, onSendMessage }) => {
@@ -433,12 +443,6 @@ const ChartBlockRenderer = ({ codeString, onSendMessage }) => {
   );
 };
 
-mermaid.initialize({
-  startOnLoad: false,
-  theme: 'dark',
-  securityLevel: 'loose',
-});
-
 const MermaidDiagram = ({ chart, onSendMessage }) => {
   const [svg, setSvg] = useState('');
   const [error, setError] = useState(false);
@@ -454,7 +458,7 @@ const MermaidDiagram = ({ chart, onSendMessage }) => {
 
   const sanitizeChart = (raw) => {
     return raw.replace(
-      /(\w+)(\{|\[|\()((?:(?!\2).)*?[\[\]\{\}\(\)].*?)(}|\]|\))/g,
+      /(\w+)(\{|\[|\()((?:(?!\2).)*?[[\]{}()].*?)(}|\]|\))/g,
       (match, id, open, text, close) => {
         if (text.startsWith('"') && text.endsWith('"')) return match;
         return `${id}${open}"${text}"${close}`;
@@ -462,9 +466,11 @@ const MermaidDiagram = ({ chart, onSendMessage }) => {
     );
   };
 
-  const renderMermaid = async (theme) => {
-    renderCountRef.current += 1;
-    const uniqueId = `${idRef.current}-${renderCountRef.current}`;
+  const renderMermaid = useCallback(async (theme) => {
+    const sequence = ++renderCountRef.current;
+    const uniqueId = `${idRef.current}-${sequence}`;
+    const { default: mermaid } = await import('mermaid');
+    if (sequence !== renderCountRef.current) return;
     mermaid.initialize({ startOnLoad: false, theme: theme === 'dark' ? 'dark' : 'default', securityLevel: 'loose' });
 
     // Create a temporary detached container so mermaid has a real DOM node
@@ -477,15 +483,18 @@ const MermaidDiagram = ({ chart, onSendMessage }) => {
 
     try {
       const { svg: renderedSvg } = await mermaid.render(uniqueId, chart);
+      if (sequence !== renderCountRef.current) return;
       setSvg(renderedSvg);
       setError(false);
-    } catch (err) {
+    } catch {
       try {
         const sanitized = sanitizeChart(chart);
         const { svg: renderedSvg } = await mermaid.render(`${uniqueId}-retry`, sanitized);
+        if (sequence !== renderCountRef.current) return;
         setSvg(renderedSvg);
         setError(false);
       } catch (retryErr) {
+        if (sequence !== renderCountRef.current) return;
         console.error('Mermaid rendering failed', retryErr);
         setError(true);
       }
@@ -497,11 +506,12 @@ const MermaidDiagram = ({ chart, onSendMessage }) => {
       leftoverRetry?.remove();
       tempDiv.remove();
     }
-  };
+  }, [chart]);
 
   useEffect(() => {
-    if (chart) renderMermaid(isDarkTheme ? 'dark' : 'default');
-  }, [chart, isDarkTheme]);
+    if (chart) renderMermaid(isDarkTheme ? 'dark' : 'default').catch(() => setError(true));
+    return () => { renderCountRef.current += 1; };
+  }, [chart, isDarkTheme, renderMermaid]);
 
   useEffect(() => {
     if (!isFullscreen) {
@@ -541,7 +551,6 @@ const MermaidDiagram = ({ chart, onSendMessage }) => {
     if (!svgNode) return;
 
     const canvas = document.createElement('canvas');
-    const bbox = svgNode.getBoundingClientRect();
     const width = parseInt(svgNode.getAttribute('width') || svgNode.viewBox?.baseVal?.width || 1200);
     const height = parseInt(svgNode.getAttribute('height') || svgNode.viewBox?.baseVal?.height || 800);
     const scale = 2; // High DPI
@@ -640,7 +649,7 @@ const MermaidDiagram = ({ chart, onSendMessage }) => {
 
       <AnimatePresence>
         {isFullscreen && (
-          <motion.div
+          <Motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
@@ -741,14 +750,14 @@ const MermaidDiagram = ({ chart, onSendMessage }) => {
                 SVG
               </button>
             </div>
-          </motion.div>
+          </Motion.div>
         )}
       </AnimatePresence>
     </>
   );
 };
 
-export const MessageBubble = ({ content, role, versions, currentVersion, onVersionChange, onSendMessage }) => {
+export const MessageBubble = ({ content, role, onSendMessage }) => {
   const [copiedCode, setCopiedCode] = useState(null);
   const [showThinking, setShowThinking] = useState(false);
   const mediaRef = useRef(null);
@@ -867,7 +876,6 @@ export const MessageBubble = ({ content, role, versions, currentVersion, onVersi
     // Updated regex to handle multiline JSON and complex nested objects
     const jsonRegex = /\[(?:[A-Z_]*)?DOWNLOAD:\s*(\{[\s\S]*?\})\s*\]/gi;
     let match;
-    let lastIndex = 0;
 
     while ((match = jsonRegex.exec(text)) !== null) {
       try {
@@ -879,8 +887,7 @@ export const MessageBubble = ({ content, role, versions, currentVersion, onVersi
         if (parsed.filename && (parsed.url || parsed.content || parsed.data || parsed.base64)) {
           downloads.push(parsed);
         }
-      } catch (e) {
-
+      } catch {
         // Fallback: try to extract values if JSON parsing fails
         try {
           const urlMatch = /["']?url["']?\s*:\s*["']([^"']+)["']/i.exec(match[1]);
@@ -894,7 +901,7 @@ export const MessageBubble = ({ content, role, versions, currentVersion, onVersi
               type: typeMatch ? typeMatch[1] : 'application/octet-stream'
             });
           }
-        } catch (fallbackError) {
+        } catch {
           // Fallback parsing failed
         }
       }
@@ -993,7 +1000,7 @@ export const MessageBubble = ({ content, role, versions, currentVersion, onVersi
     <div className={`rounded-2xl w-full overflow-x-auto ${role === 'user' ? 'bg-[#171717] border border-white/10 text-white px-3 py-1' : 'text-white px-2 py-1'
       }`}>
       {thinking && (
-        <motion.div
+        <Motion.div
           initial={{ opacity: 0, height: 0 }}
           animate={{ opacity: 1, height: 'auto' }}
           className="mb-4 rounded-xl overflow-hidden border border-white/10 bg-white/5"
@@ -1015,7 +1022,7 @@ export const MessageBubble = ({ content, role, versions, currentVersion, onVersi
           </button>
           <AnimatePresence>
             {showThinking && (
-              <motion.div
+              <Motion.div
                 initial={{ opacity: 0, height: 0 }}
                 animate={{ opacity: 1, height: 'auto' }}
                 exit={{ opacity: 0, height: 0 }}
@@ -1023,10 +1030,10 @@ export const MessageBubble = ({ content, role, versions, currentVersion, onVersi
                 <div className="px-4 pb-4 pt-1 text-sm text-gray-400 leading-relaxed font-mono border-t border-white/5">
                   {thinking}
                 </div>
-              </motion.div>
+              </Motion.div>
             )}
           </AnimatePresence>
-        </motion.div>
+        </Motion.div>
       )}
       {webSearch && (
         <div className="mb-4 border-l-4 border-teal-500 bg-teal-500/10 rounded-r-lg p-4">
@@ -1096,7 +1103,7 @@ export const MessageBubble = ({ content, role, versions, currentVersion, onVersi
                   if (parsed && typeof parsed === 'object' && 'lat' in parsed && 'lng' in parsed && 'zoom' in parsed) {
                     return <MapEmbedRenderer jsonString={codeString} />;
                   }
-                } catch (e) { }
+                } catch { /* Render as a code block. */ }
               }
 
               if (match && match[1].toLowerCase() === 'bento') {

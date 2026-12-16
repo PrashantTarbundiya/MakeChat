@@ -16,4 +16,6 @@ const rateLimitSchema = new mongoose.Schema({
   }
 });
 
+rateLimitSchema.index({ email: 1, type: 1, createdAt: -1 });
+
 export default mongoose.models.RateLimit || mongoose.model('RateLimit', rateLimitSchema);

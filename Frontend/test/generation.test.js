@@ -1,0 +1,106 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createGeneration, createReply, finishReply, modelHistory, promptFor, readEvents } from '../src/utils/generation.js';
+import { createSaveQueue } from '../src/utils/saveQueue.js';
+
+function bytes(text) {
+  const data = new TextEncoder().encode(text);
+  return new ReadableStream({
+    start(controller) {
+      for (const value of data) controller.enqueue(Uint8Array.of(value));
+      controller.close();
+    }
+  });
+}
+
+test('SSE survives split Unicode, CRLF, and a last line without a newline', async () => {
+  const events = [];
+  await readEvents(bytes(': comment\r\ndata: {"content":"📄"}\r\n\r\ndata:[DONE]'), e => events.push(e));
+  assert.deepEqual(events, [{ content: '📄' }]);
+  await assert.rejects(readEvents(bytes('data: {"content":"partial"}'), () => {}), /interrupted/);
+  await assert.rejects(readEvents(bytes('data: broken\n'), () => {}), SyntaxError);
+});
+
+test('reasoning, partial tags, unclosed blocks, and literal angle brackets', () => {
+  const reply = createReply('normal');
+  reply.push({ reasoning: 'first' });
+  for (const content of 'hello<think> two </think>!<1/4><think>three') reply.push({ content });
+  assert.deepEqual(reply.snapshot(true), { content: 'hello!', thinking: 'first\n\ntwo\n\nthree' });
+  const other = createReply('normal');
+  other.push({ content: '1 <' });
+  assert.equal(other.snapshot(true).content, '1 <');
+});
+
+test('audio replaces its loading placeholder', () => {
+  const reply = createReply('flux-tts');
+  reply.push({ content: 'loading' });
+  reply.push({ content: '<div class="media-container">audio</div>' });
+  assert.equal(reply.snapshot(true).content, '<div class="media-container">audio</div>');
+});
+
+test('independent streams, stop, version history and terminal guards', () => {
+  const a = createGeneration('one', 'think', []);
+  const b = createGeneration('two', 'normal', []);
+  const old = { content: 'old', versions: ['old'] };
+  for (const run of [a, b]) run.transition('streaming');
+  a.push({ content: 'partial' });
+  b.push({ content: 'second' });
+  a.controller.abort();
+  assert.deepEqual(finishReply(a, 'stopped', old).versions, ['old', 'partial [Stopped]']);
+  assert.equal(b.controller.signal.aborted, false);
+  b.resume();
+  assert.equal(b.getSnapshot().content, 'second');
+  assert.equal(finishReply(b, 'completed').content, 'second');
+  assert.throws(() => b.transition('streaming'), /Invalid transition/);
+  assert.deepEqual(old.versions, ['old']);
+});
+
+test('failed or empty regeneration restores the original', () => {
+  const original = { content: 'first answer' };
+  for (const status of ['failed', 'stopped', 'completed']) {
+    const job = createGeneration('model', 'search', []);
+    job.transition('streaming');
+    assert.equal(finishReply(job, status, original), original);
+  }
+});
+
+test('a burst of events is coalesced and the final snapshot is lossless', async () => {
+  const job = createGeneration('model', 'normal', []);
+  job.transition('streaming');
+  let count = 0;
+  job.subscribe(() => count++);
+  for (let i = 0; i < 10000; i++) job.push({ content: 'x' });
+  await new Promise(resolve => setTimeout(resolve, 65));
+  assert.equal(count, 1);
+  job.push({ content: '!' });
+  assert.equal(finishReply(job, 'completed').content, 'x'.repeat(10000) + '!');
+});
+
+test('explicit modes win and the model receives only visible history', () => {
+  assert.equal(promptFor('latest news').mode, 'search');
+  assert.equal(promptFor('[Canvas: latest news]').mode, 'canvas');
+  assert.equal(promptFor('why', 'search').message, '[Search: why]');
+  const msg = { role: 'assistant', content: 'ok', versions: ['old'], thinking: 'notes' };
+  assert.deepEqual(JSON.parse(modelHistory([msg])), [{ role: 'assistant', content: 'ok' }]);
+});
+
+test('writes are serialized per chat, coalesced and released even after failure', async () => {
+  const calls = [];
+  let release, failures = 0;
+  const hold = new Promise(resolve => { release = resolve; });
+  const queue = createSaveQueue(async (id, data) => {
+    calls.push([id, data]);
+    if (data === 1) await hold;
+    if (data === 3) throw new Error('offline');
+  }, () => {}, () => failures++);
+  const done = queue.save('a', 1);
+  queue.save('a', 2);
+  queue.save('a', 3);
+  await queue.save('b', 4);
+  assert.equal(queue.get('a'), 3);
+  release();
+  await done;
+  assert.deepEqual(calls, [['a', 1], ['b', 4], ['a', 3]]);
+  assert.equal(failures, 1);
+  assert.equal(queue.get('a'), undefined);
+});

@@ -1,3 +1,4 @@
+import { relayCompletion } from '../utils/providerStream.js';
 import express from 'express';
 import multer from 'multer';
 import { Groq } from 'groq-sdk';
@@ -10,7 +11,6 @@ import dotenv from 'dotenv';
 import { SYSTEM_PROMPT } from '../config/systemPrompt.js';
 import { SPECIALIZED_3D_PROMPT } from '../config/specialized3DPrompt.js';
 import { performWebSearch } from '../utils/webSearch.js';
-import { uploadToCloudinary } from '../utils/uploadToCloudinary.js';
 import { generateFileBuffer } from '../utils/fileGenerator.js';
 
 const require = createRequire(import.meta.url);
@@ -46,6 +46,9 @@ const COUNCIL_MODELS = ['kimi-k3', 'gpt-oss', 'gemini-pro'];
 const CHAIRMAN_MODEL = 'nvidia/nemotron-3-ultra-550b-a55b:free';
 
 router.post('/chat', upload.array('files'), async (req, res) => {
+  const controller = new AbortController();
+  const { signal } = controller;
+  res.once('close', () => controller.abort());
   try {
     const { message, model = 'nemotron-super', history, chatId, userId } = req.body;
     const files = req.files;
@@ -53,22 +56,10 @@ router.post('/chat', upload.array('files'), async (req, res) => {
     // Process uploaded files
     let imageData = null;
     let documentText = '';
-    let uploadedFileUrl = null;
-    let uploadedFilePublicId = null;
 
     if (files && files.length > 0) {
       const file = files[0];
-      // console.log(`[File Upload] Received: ${file.originalname}, type: ${file.mimetype}, size: ${(file.size / 1024).toFixed(1)}KB`);
-
-      // Upload to Cloudinary first
-      try {
-        const cloudinaryResult = await uploadToCloudinary(file.buffer);
-        uploadedFileUrl = cloudinaryResult.secure_url;
-        uploadedFilePublicId = cloudinaryResult.public_id;
-        // console.log(`[File Upload] Cloudinary success: ${uploadedFileUrl}`);
-      } catch (error) {
-        // console.error('[File Upload] Cloudinary failed:', error.message);
-      }
+      // /upload/file already stores the attachment. This route only needs its bytes.
       if (file.mimetype.startsWith('image/')) {
         imageData = {
           type: 'image_url',
@@ -323,6 +314,7 @@ USER REQUEST: ${userMessage}`;
 
       // Stage 1: Get initial responses from all council members
       for (const councilModel of COUNCIL_MODELS) {
+        if (signal.aborted) return;
         res.write(`data: ${JSON.stringify({ content: `**${councilModel.toUpperCase()}** is thinking...\n` })}
 
 `);
@@ -337,6 +329,7 @@ USER REQUEST: ${userMessage}`;
           response = result.candidates?.[0]?.content?.parts?.[0]?.text || '';
         } else if (['gpt-oss', 'qwen-32b', 'glm-5.2', 'claude-opus', 'deepseek-v4', 'nemotron-super'].includes(councilModel)) {
           const resp = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+            signal,
             method: 'POST',
             headers: { 'Authorization': `Bearer ${process.env.OPENROUTER_API_KEY}`, 'Content-Type': 'application/json' },
             body: JSON.stringify({ model: MODELS[councilModel], messages: [{ role: 'user', content: userMessage }] })
@@ -351,6 +344,7 @@ USER REQUEST: ${userMessage}`;
           }
         } else if (['kimi-k3', 'muse-glimmer'].includes(councilModel)) {
           const resp = await fetch('https://integrate.api.nvidia.com/v1/chat/completions', {
+            signal,
             method: 'POST',
             headers: { 'Authorization': `Bearer ${process.env.NVIDIA_API_KEY}`, 'Accept': 'application/json', 'Content-Type': 'application/json' },
             body: JSON.stringify({ 
@@ -392,6 +386,7 @@ USER REQUEST: ${userMessage}`;
 
       const debates = [];
       for (let i = 0; i < councilResponses.length; i++) {
+        if (signal.aborted) return;
         const debater = councilResponses[i];
         const allResponses = councilResponses
           .map((r, idx) => `**${r.model.toUpperCase()}:**\n${r.response}`)
@@ -409,6 +404,7 @@ USER REQUEST: ${userMessage}`;
           debate = result.candidates?.[0]?.content?.parts?.[0]?.text || '';
         } else if (['gpt-oss', 'qwen-32b', 'glm-5.2', 'claude-opus', 'deepseek-v4', 'nemotron-super'].includes(debater.model)) {
           const resp = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+            signal,
             method: 'POST',
             headers: { 'Authorization': `Bearer ${process.env.OPENROUTER_API_KEY}`, 'Content-Type': 'application/json' },
             body: JSON.stringify({ 
@@ -427,6 +423,7 @@ USER REQUEST: ${userMessage}`;
           }
         } else if (['kimi-k3', 'muse-glimmer'].includes(debater.model)) {
           const resp = await fetch('https://integrate.api.nvidia.com/v1/chat/completions', {
+            signal,
             method: 'POST',
             headers: { 'Authorization': `Bearer ${process.env.NVIDIA_API_KEY}`, 'Accept': 'application/json', 'Content-Type': 'application/json' },
             body: JSON.stringify({ 
@@ -472,6 +469,7 @@ USER REQUEST: ${userMessage}`;
       const chairmanPrompt = `You are the Chairman of an LLM Council. The user asked: "${userMessage}"\n\n## Initial Responses:\n${allResponses}\n\n## Council Debate & Analysis:\n${allDebates}\n\nBased on all responses and the debate analysis, provide a comprehensive final answer that:\n1. Synthesizes the best insights from all members\n2. Addresses weaknesses identified in the debate\n3. Provides a complete, accurate answer to the user's question`;
 
       const chairmanResp = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+        signal,
         method: 'POST',
         headers: { 'Authorization': `Bearer ${process.env.OPENROUTER_API_KEY}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ model: CHAIRMAN_MODEL, messages: [{ role: 'user', content: chairmanPrompt }], stream: true })
@@ -482,30 +480,7 @@ USER REQUEST: ${userMessage}`;
         throw new Error(`Chairman synthesis failed (${chairmanResp.status}): ${errText.slice(0, 200)}`);
       }
 
-      const reader = chairmanResp.body.getReader();
-      const decoder = new TextDecoder();
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        const chunk = decoder.decode(value);
-        const lines = chunk.split('\n').filter(line => line.trim().startsWith('data:'));
-        for (const line of lines) {
-          const data = line.replace('data: ', '').trim();
-          if (data === '[DONE]') break;
-          if (!data) continue;
-          try {
-            const parsed = JSON.parse(data);
-            const content = parsed.choices[0]?.delta?.content;
-            if (content) {
-              fullResponse += content;
-              res.write(`data: ${JSON.stringify({ content })}
-
-`);
-            }
-          } catch (e) { }
-        }
-      }
-
+      await relayCompletion(chairmanResp.body, res, signal);
       res.write('data: [DONE]\n\n');
       res.end();
       return;
@@ -540,6 +515,7 @@ USER REQUEST: ${userMessage}`;
           systemInstruction: systemPrompt
         });
         for await (const chunk of result) {
+          if (signal.aborted) return;
           const content = chunk.candidates?.[0]?.content?.parts?.[0]?.text || '';
           if (content) {
             fullResponse += content;
@@ -565,6 +541,7 @@ USER REQUEST: ${userMessage}`;
     // Handle NVIDIA text models
     else if (['kimi-k3', 'muse-glimmer'].includes(model)) {
       const response = await fetch('https://integrate.api.nvidia.com/v1/chat/completions', {
+        signal,
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${process.env.NVIDIA_API_KEY}`,
@@ -589,29 +566,7 @@ USER REQUEST: ${userMessage}`;
         console.error('NVIDIA API error:', errorText);
         throw new Error('NVIDIA API error');
       }
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        const chunk = decoder.decode(value);
-        const lines = chunk.split('\n').filter(line => line.trim().startsWith('data:'));
-        for (const line of lines) {
-          const data = line.replace('data: ', '').trim();
-          if (data === '[DONE]') break;
-          if (!data) continue;
-          try {
-            const parsed = JSON.parse(data);
-            const content = parsed.choices[0]?.delta?.content;
-            if (content) {
-              fullResponse += content;
-              res.write(`data: ${JSON.stringify({ content: fullResponse })}\n\n`);
-            }
-          } catch (e) {
-            console.error('NVIDIA Parse error:', e);
-          }
-        }
-      }
+      fullResponse = await relayCompletion(response.body, res, signal);
     }
     // Handle OpenRouter text models
     else if (['gpt-oss', 'qwen-32b', 'glm-5.2', 'claude-opus', 'deepseek-v4', 'nemotron-super'].includes(model)) {
@@ -637,6 +592,7 @@ USER REQUEST: ${userMessage}`;
       });
 
       for await (const chunk of stream) {
+        if (signal.aborted) return;
         const content = chunk.choices?.[0]?.delta?.content;
         const reasoning = chunk.choices?.[0]?.delta?.reasoning;
 
@@ -773,6 +729,7 @@ USER REQUEST: ${userMessage}`;
       const chatCompletion = await groq.chat.completions.create(groqConfig);
       let thinkingContent = '';
       for await (const chunk of chatCompletion) {
+        if (signal.aborted) return;
         const content = chunk.choices[0]?.delta?.content || '';
         const reasoning = chunk.choices[0]?.delta?.reasoning_content || '';
         if (reasoning) {
@@ -998,6 +955,7 @@ USER REQUEST: ${userMessage}`;
     res.write('data: [DONE]\n\n');
     res.end();
   } catch (error) {
+    if (signal.aborted) return;
     console.error('Error:', error);
     try {
       if (res.writableEnded) return;

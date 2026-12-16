@@ -24,4 +24,6 @@ const chatSchema = new mongoose.Schema({
   updatedAt: { type: Date, default: Date.now }
 });
 
+chatSchema.index({ userId: 1, updatedAt: -1, _id: -1 });
+
 export default mongoose.model('Chat', chatSchema);

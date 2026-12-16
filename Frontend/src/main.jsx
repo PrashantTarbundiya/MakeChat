@@ -4,29 +4,24 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { GoogleOAuthProvider } from '@react-oauth/google'
 import { Toaster } from 'react-hot-toast'
 import './index.css'
-import App from './App.jsx'
 import GoogleAnalytics from './components/GoogleAnalytics.jsx'
-import LandingPage from './pages/LandingPage.jsx'
 import { Login } from './pages/Login.jsx'
 import { Signup } from './pages/Signup.jsx'
 import { GoogleCallback } from './pages/GoogleCallback.jsx'
 import { ForgotPassword } from './pages/ForgotPassword.jsx'
-import { useState, useEffect } from 'react'
+import { lazy, Suspense, useState } from 'react'
 
-const Root = () => {
-  const [user, setUser] = useState(null);
-  const [loading, setLoading] = useState(true);
+const App = lazy(() => import('./App.jsx'));
+const LandingPage = lazy(() => import('./pages/LandingPage.jsx'));
 
-  useEffect(() => {
-    const token = localStorage.getItem('token');
-    const userData = localStorage.getItem('user');
-    if (token && userData) {
-      setUser(JSON.parse(userData));
+export const Root = () => {
+  const [user, setUser] = useState(() => {
+    try {
+      return localStorage.getItem('token') ? JSON.parse(localStorage.getItem('user')) : null;
+    } catch {
+      return null;
     }
-    setLoading(false);
-  }, []);
-
-  if (loading) return <div>Loading...</div>;
+  });
 
   return (
     <GoogleOAuthProvider clientId={import.meta.env.VITE_GOOGLE_CLIENT_ID}>
@@ -57,15 +52,17 @@ const Root = () => {
             },
           }}
         />
-        <Routes>
-          <Route path="/" element={<LandingPage />} />
-          <Route path="/login" element={!user ? <Login onLogin={setUser} /> : <Navigate to="/chat" />} />
-          <Route path="/signup" element={!user ? <Signup onSignup={setUser} /> : <Navigate to="/chat" />} />
-          <Route path="/forgot-password" element={!user ? <ForgotPassword /> : <Navigate to="/chat" />} />
-          <Route path="/auth/google/callback" element={<GoogleCallback />} />
-          <Route path="/share/:token" element={<App user={user} isShared={true} />} />
-          <Route path="/chat/:chatId?" element={user ? <App user={user} /> : <Navigate to="/login" />} />
-        </Routes>
+        <Suspense fallback={<div role="status">Loading…</div>}>
+          <Routes>
+            <Route path="/" element={<LandingPage />} />
+            <Route path="/login" element={!user ? <Login onLogin={setUser} /> : <Navigate to="/chat" />} />
+            <Route path="/signup" element={!user ? <Signup onSignup={setUser} /> : <Navigate to="/chat" />} />
+            <Route path="/forgot-password" element={!user ? <ForgotPassword /> : <Navigate to="/chat" />} />
+            <Route path="/auth/google/callback" element={<GoogleCallback />} />
+            <Route path="/share/:token" element={<App user={user} isShared={true} />} />
+            <Route path="/chat/:chatId?" element={user ? <App user={user} /> : <Navigate to="/login" />} />
+          </Routes>
+        </Suspense>
       </BrowserRouter>
     </GoogleOAuthProvider>
   );

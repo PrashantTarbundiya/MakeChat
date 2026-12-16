@@ -2,7 +2,10 @@ import React from "react";
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { ArrowUp, Paperclip, Square, X, StopCircle, Mic, Globe, BrainCog, FolderCode, Cuboid } from "lucide-react";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion as Motion, AnimatePresence } from "framer-motion";
+
+const isImageFile = (file) => file.type.startsWith("image/");
+const isDocFile = (file) => ['application/pdf', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'text/plain'].includes(file.type);
 
 const cn = (...classes) => classes.filter(Boolean).join(" ");
 
@@ -130,71 +133,89 @@ const Button = React.forwardRef(({ className, variant = "default", size = "defau
 });
 Button.displayName = "Button";
 
-const VoiceRecorder = ({ isRecording, onStartRecording, onStopRecording, visualizerBars = 32 }) => {
-  const [time, setTime] = React.useState(0);
-  const timerRef = React.useRef(null);
-  const mediaRecorderRef = React.useRef(null);
-  const chunksRef = React.useRef([]);
+function useVoiceRecording(setInput) {
+  const [phase, setPhase] = React.useState('idle');
+  const session = React.useRef(null);
 
-  React.useEffect(() => {
-    if (isRecording) {
-      startRecording();
-      timerRef.current = setInterval(() => setTime((t) => t + 1), 1000);
-    } else {
-      if (timerRef.current) {
-        clearInterval(timerRef.current);
-        timerRef.current = null;
+  React.useEffect(() => () => {
+    const current = session.current;
+    session.current = null;
+    current?.controller.abort();
+    current?.stream?.getTracks().forEach(track => track.stop());
+  }, []);
+
+  const toggle = async () => {
+    const current = session.current;
+    if (current) {
+      if (current.recorder?.state === 'recording') {
+        setPhase('transcribing');
+        current.recorder.stop();
+        current.stream.getTracks().forEach(track => track.stop());
+      } else {
+        session.current = null;
+        current.controller.abort();
+        setPhase('idle');
       }
-      if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') {
-        mediaRecorderRef.current.stop();
-      }
-      setTime(0);
+      return;
     }
-    return () => {
-      if (timerRef.current) clearInterval(timerRef.current);
-    };
-  }, [isRecording]);
 
-  const startRecording = async () => {
+    const job = { controller: new AbortController() };
+    session.current = job;
+    setPhase('requesting');
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      mediaRecorderRef.current = new MediaRecorder(stream);
-      chunksRef.current = [];
-
-      mediaRecorderRef.current.ondataavailable = (e) => {
-        if (e.data.size > 0) chunksRef.current.push(e.data);
-      };
-
-      mediaRecorderRef.current.onstop = async () => {
-        const audioBlob = new Blob(chunksRef.current, { type: 'audio/webm' });
-        const text = await transcribeAudio(audioBlob);
-        onStopRecording(text);
+      if (session.current !== job) {
         stream.getTracks().forEach(track => track.stop());
+        return;
+      }
+      job.stream = stream;
+      const recorder = new MediaRecorder(stream);
+      job.recorder = recorder;
+      const chunks = [];
+      recorder.ondataavailable = e => {
+        if (e.data.size) chunks.push(e.data);
       };
-
-      mediaRecorderRef.current.start();
-      onStartRecording();
+      recorder.onstop = async () => {
+        stream.getTracks().forEach(track => track.stop());
+        if (session.current !== job) return;
+        const body = new FormData();
+        body.append('audio', new Blob(chunks, { type: recorder.mimeType }));
+        try {
+          const response = await fetch(`${import.meta.env.VITE_API_URL}/api/ai/transcribe`, {
+            method: 'POST', body, signal: job.controller.signal
+          });
+          const { text } = await response.json();
+          if (session.current === job && text?.trim()) setInput(text);
+        } catch (error) {
+          if (!job.controller.signal.aborted) console.error('Transcription failed:', error);
+        } finally {
+          if (session.current === job) {
+            session.current = null;
+            setPhase('idle');
+          }
+        }
+      };
+      recorder.start();
+      setPhase('recording');
     } catch (error) {
-      console.error('Microphone access denied:', error);
-      onStopRecording('');
+      job.stream?.getTracks().forEach(track => track.stop());
+      if (session.current === job) {
+        session.current = null;
+        setPhase('idle');
+        console.error('Recording failed:', error);
+      }
     }
   };
+  return [phase, toggle];
+}
 
-  const transcribeAudio = async (audioBlob) => {
-    try {
-      const formData = new FormData();
-      formData.append('audio', audioBlob);
-      const response = await fetch(`${import.meta.env.VITE_API_URL}/api/ai/transcribe`, {
-        method: 'POST',
-        body: formData
-      });
-      const data = await response.json();
-      return data.text || '';
-    } catch (error) {
-      console.error('Transcription failed:', error);
-      return '';
-    }
-  };
+const VoiceRecorder = ({ phase, visualizerBars = 32 }) => {
+  const [time, setTime] = React.useState(0);
+  React.useEffect(() => {
+    if (phase !== 'recording') return;
+    const timer = setInterval(() => setTime(t => t + 1), 1000);
+    return () => clearInterval(timer);
+  }, [phase]);
 
   const formatTime = (seconds) => {
     const mins = Math.floor(seconds / 60);
@@ -206,12 +227,12 @@ const VoiceRecorder = ({ isRecording, onStartRecording, onStopRecording, visuali
     <div
       className={cn(
         "flex flex-col items-center justify-center w-full transition-all duration-300 py-3",
-        isRecording ? "opacity-100" : "opacity-0 h-0"
+        "opacity-100"
       )}
     >
       <div className="flex items-center gap-2 mb-3">
         <div className="h-2 w-2 rounded-full bg-red-500 animate-pulse" />
-        <span className="font-mono text-sm text-white/80">{formatTime(time)}</span>
+        <span className="font-mono text-sm text-white/80">{phase === 'recording' ? formatTime(time) : phase === 'requesting' ? 'Requesting microphone…' : 'Transcribing…'}</span>
       </div>
       <div className="w-full h-10 flex items-center justify-center gap-0.5 px-4">
         {[...Array(visualizerBars)].map((_, i) => (
@@ -219,9 +240,9 @@ const VoiceRecorder = ({ isRecording, onStartRecording, onStopRecording, visuali
             key={i}
             className="w-0.5 rounded-full bg-white/50 animate-pulse"
             style={{
-              height: `${Math.max(15, Math.random() * 100)}%`,
+              height: `${15 + (i * 53) % 85}%`,
               animationDelay: `${i * 0.05}s`,
-              animationDuration: `${0.5 + Math.random() * 0.5}s`,
+              animationDuration: `${0.5 + (i % 5) / 10}s`,
             }}
           />
         ))}
@@ -236,7 +257,7 @@ const ImageViewDialog = ({ imageUrl, onClose }) => {
     <Dialog open={!!imageUrl} onOpenChange={onClose}>
       <DialogContent className="p-0 border-none bg-transparent shadow-none max-w-[90vw] md:max-w-[800px]">
         <DialogTitle className="sr-only">Image Preview</DialogTitle>
-        <motion.div
+        <Motion.div
           initial={{ opacity: 0, scale: 0.95 }}
           animate={{ opacity: 1, scale: 1 }}
           exit={{ opacity: 0, scale: 0.95 }}
@@ -262,7 +283,7 @@ const ImageViewDialog = ({ imageUrl, onClose }) => {
           >
             <ArrowUp className="h-5 w-5 rotate-180" />
           </button>
-        </motion.div>
+        </Motion.div>
       </DialogContent>
     </Dialog>
   );
@@ -411,10 +432,12 @@ export const PromptInputBox = React.forwardRef((props, ref) => {
   const [files, setFiles] = React.useState([]);
   const [filePreviews, setFilePreviews] = React.useState({});
   const [selectedImage, setSelectedImage] = React.useState(null);
-  const [isRecording, setIsRecording] = React.useState(false);
-  const [showSearch, setShowSearch] = React.useState(false);
-  const [showThink, setShowThink] = React.useState(false);
-  const [showCanvas, setShowCanvas] = React.useState(false);
+  const [voicePhase, toggleRecording] = useVoiceRecording(setInput);
+  const isRecording = voicePhase !== 'idle';
+  const [mode, setMode] = React.useState('normal');
+  const showSearch = mode === 'search';
+  const showThink = mode === 'think';
+  const showCanvas = mode === 'canvas';
   const [selectedModel, setSelectedModel] = React.useState(defaultModel);
   const [showModelDropdown, setShowModelDropdown] = React.useState(false);
   const uploadInputRef = React.useRef(null);
@@ -471,22 +494,10 @@ export const PromptInputBox = React.forwardRef((props, ref) => {
 
 
 
-  const handleToggleChange = (value) => {
-    if (value === "search") {
-      setShowSearch((prev) => !prev);
-      setShowThink(false);
-    } else if (value === "think") {
-      setShowThink((prev) => !prev);
-      setShowSearch(false);
-    }
-  };
+  const handleToggleChange = value => setMode(current => current === value ? 'normal' : value);
+  const handleCanvasToggle = () => handleToggleChange('canvas');
 
-  const handleCanvasToggle = () => setShowCanvas((prev) => !prev);
-
-  const isImageFile = (file) => file.type.startsWith("image/");
-  const isDocFile = (file) => ['application/pdf', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'text/plain'].includes(file.type);
-
-  const processFile = (file) => {
+  const processFile = React.useCallback((file) => {
     if (files.length >= 5) {
       alert("Maximum 5 files per message");
       return;
@@ -507,7 +518,7 @@ export const PromptInputBox = React.forwardRef((props, ref) => {
     } else {
       setFilePreviews(prev => ({ ...prev, [file.name]: 'document' }));
     }
-  };
+  }, [files.length]);
 
   const handleDragOver = React.useCallback((e) => {
     e.preventDefault();
@@ -525,7 +536,7 @@ export const PromptInputBox = React.forwardRef((props, ref) => {
     const files = Array.from(e.dataTransfer.files);
     const validFiles = files.filter((file) => isImageFile(file) || isDocFile(file));
     if (validFiles.length > 0) processFile(validFiles[0]);
-  }, []);
+  }, [processFile]);
 
   const handleRemoveFile = (index) => {
     const fileToRemove = files[index];
@@ -554,7 +565,7 @@ export const PromptInputBox = React.forwardRef((props, ref) => {
         }
       }
     }
-  }, []);
+  }, [processFile]);
 
   React.useEffect(() => {
     document.addEventListener("paste", handlePaste);
@@ -562,6 +573,7 @@ export const PromptInputBox = React.forwardRef((props, ref) => {
   }, [handlePaste]);
 
   const handleSubmit = () => {
+    if (isLoading || isRecording) return;
     if (input.trim() || files.length > 0) {
       let messagePrefix = "";
       if (showSearch) messagePrefix = "[Search: ";
@@ -576,15 +588,6 @@ export const PromptInputBox = React.forwardRef((props, ref) => {
       setInput("");
       setFiles([]);
       setFilePreviews({});
-    }
-  };
-
-  const handleStartRecording = () => { };
-
-  const handleStopRecording = (transcribedText) => {
-    setIsRecording(false);
-    if (transcribedText && transcribedText.trim()) {
-      setInput(transcribedText);
     }
   };
 
@@ -680,15 +683,7 @@ export const PromptInputBox = React.forwardRef((props, ref) => {
           />
         </div>
 
-        {isRecording && (
-          <VoiceRecorder
-            isRecording={isRecording}
-            onStartRecording={handleStartRecording}
-            onStopRecording={handleStopRecording}
-          />
-        )}
-
-
+        {isRecording && <VoiceRecorder phase={voicePhase} />}
 
         <PromptInputActions className="flex items-center justify-between gap-2 p-0 pt-2">
           <div
@@ -774,17 +769,17 @@ export const PromptInputBox = React.forwardRef((props, ref) => {
                 )}
               >
                 <div className="w-5 h-5 flex items-center justify-center flex-shrink-0">
-                  <motion.div
+                  <Motion.div
                     animate={{ rotate: showSearch ? 360 : 0, scale: showSearch ? 1.1 : 1 }}
                     whileHover={{ rotate: showSearch ? 360 : 15, scale: 1.1, transition: { type: "spring", stiffness: 300, damping: 10 } }}
                     transition={{ type: "spring", stiffness: 260, damping: 25 }}
                   >
                     <Globe className={cn("w-4 h-4", showSearch ? "text-[#1EAEDB]" : "text-inherit")} />
-                  </motion.div>
+                  </Motion.div>
                 </div>
                 <AnimatePresence>
                   {showSearch && (
-                    <motion.span
+                    <Motion.span
                       initial={{ width: 0, opacity: 0 }}
                       animate={{ width: "auto", opacity: 1 }}
                       exit={{ width: 0, opacity: 0 }}
@@ -792,7 +787,7 @@ export const PromptInputBox = React.forwardRef((props, ref) => {
                       className="text-[10px] sm:text-xs overflow-hidden whitespace-nowrap text-[#1EAEDB] flex-shrink-0 hidden sm:inline"
                     >
                       Search
-                    </motion.span>
+                    </Motion.span>
                   )}
                 </AnimatePresence>
               </button>
@@ -810,17 +805,17 @@ export const PromptInputBox = React.forwardRef((props, ref) => {
                 )}
               >
                 <div className="w-5 h-5 flex items-center justify-center flex-shrink-0">
-                  <motion.div
+                  <Motion.div
                     animate={{ rotate: showThink ? 360 : 0, scale: showThink ? 1.1 : 1 }}
                     whileHover={{ rotate: showThink ? 360 : 15, scale: 1.1, transition: { type: "spring", stiffness: 300, damping: 10 } }}
                     transition={{ type: "spring", stiffness: 260, damping: 25 }}
                   >
                     <BrainCog className={cn("w-4 h-4", showThink ? "text-[#8B5CF6]" : "text-inherit")} />
-                  </motion.div>
+                  </Motion.div>
                 </div>
                 <AnimatePresence>
                   {showThink && (
-                    <motion.span
+                    <Motion.span
                       initial={{ width: 0, opacity: 0 }}
                       animate={{ width: "auto", opacity: 1 }}
                       exit={{ width: 0, opacity: 0 }}
@@ -828,7 +823,7 @@ export const PromptInputBox = React.forwardRef((props, ref) => {
                       className="text-[10px] sm:text-xs overflow-hidden whitespace-nowrap text-[#8B5CF6] flex-shrink-0 hidden sm:inline"
                     >
                       Think
-                    </motion.span>
+                    </Motion.span>
                   )}
                 </AnimatePresence>
               </button>
@@ -846,17 +841,17 @@ export const PromptInputBox = React.forwardRef((props, ref) => {
                 )}
               >
                 <div className="w-5 h-5 flex items-center justify-center flex-shrink-0">
-                  <motion.div
+                  <Motion.div
                     animate={{ rotate: showCanvas ? 360 : 0, scale: showCanvas ? 1.1 : 1 }}
                     whileHover={{ rotate: showCanvas ? 360 : 15, scale: 1.1, transition: { type: "spring", stiffness: 300, damping: 10 } }}
                     transition={{ type: "spring", stiffness: 260, damping: 25 }}
                   >
                     <FolderCode className={cn("w-4 h-4", showCanvas ? "text-[#F97316]" : "text-inherit")} />
-                  </motion.div>
+                  </Motion.div>
                 </div>
                 <AnimatePresence>
                   {showCanvas && (
-                    <motion.span
+                    <Motion.span
                       initial={{ width: 0, opacity: 0 }}
                       animate={{ width: "auto", opacity: 1 }}
                       exit={{ width: 0, opacity: 0 }}
@@ -864,7 +859,7 @@ export const PromptInputBox = React.forwardRef((props, ref) => {
                       className="text-[10px] sm:text-xs overflow-hidden whitespace-nowrap text-[#F97316] flex-shrink-0 hidden sm:inline"
                     >
                       Canvas
-                    </motion.span>
+                    </Motion.span>
                   )}
                 </AnimatePresence>
               </button>
@@ -878,7 +873,7 @@ export const PromptInputBox = React.forwardRef((props, ref) => {
               isLoading
                 ? "Stop generation"
                 : isRecording
-                  ? "Stop recording"
+                  ? (voicePhase === 'recording' ? 'Stop recording' : 'Cancel voice input')
                   : hasContent
                     ? "Send message"
                     : "Voice message"
@@ -897,9 +892,9 @@ export const PromptInputBox = React.forwardRef((props, ref) => {
               )}
               onClick={() => {
                 if (isLoading) onStop();
-                else if (isRecording) setIsRecording(false);
+                else if (isRecording) toggleRecording();
                 else if (hasContent) handleSubmit();
-                else setIsRecording(true);
+                else toggleRecording();
               }}
               disabled={false}
             >

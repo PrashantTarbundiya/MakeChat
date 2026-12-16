@@ -1,8 +1,9 @@
 import { useState, useEffect, useMemo } from 'react';
 import { Menu, X, Plus, MessageSquare, Settings, Trash2, Edit2, Share2, MoreVertical, Search, Sparkles } from 'lucide-react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion as Motion, AnimatePresence } from 'framer-motion';
 import { ModelsModal } from './ModelsModal';
 import { fetchWithRetry } from '../utils/apiFetch';
+import { useChatHistory } from './useChatHistory';
 import toast from 'react-hot-toast';
 
 // ─── Time-bucket helpers ──────────────────────────────────────────────────────
@@ -49,8 +50,7 @@ function groupChatsByTime(chats) {
 }
 
 // ─── Component ────────────────────────────────────────────────────────────────
-export const Sidebar = ({ user, onLogout, onNewChat, onSelectChat, currentChatId, backgroundGenerations, refreshTrigger, isOpen, setIsOpen, onOpenSettings }) => {
-  const [chats, setChats] = useState([]);
+export const Sidebar = ({ user, onNewChat, onDeleted, onSelectChat, currentChatId, backgroundGenerations, refreshTrigger, isOpen, setIsOpen, onOpenSettings }) => {
   const [menuOpen, setMenuOpen] = useState(null);
   const [editingId, setEditingId] = useState(null);
   const [editTitle, setEditTitle] = useState('');
@@ -59,12 +59,16 @@ export const Sidebar = ({ user, onLogout, onNewChat, onSelectChat, currentChatId
   const [searchQuery, setSearchQuery] = useState('');
   const [modelsOpen, setModelsOpen] = useState(false);
 
-  // Fetch chats once on mount / user change / refreshTrigger
-  useEffect(() => {
-    if (user?.id && user.id !== 'guest') {
-      fetchChats();
-    }
-  }, [user, refreshTrigger]);
+  const query = searchQuery.trim();
+  const { chats, change, status, reload, more } = useChatHistory(user?.id, query, refreshTrigger);
+  const groupedChats = useMemo(() => groupChatsByTime(chats), [chats]);
+  const paging = status === 'loading' ? (
+    <p className="text-center py-3 text-sm text-gray-400">Loading chats…</p>
+  ) : status === 'failed' || more ? (
+    <button className="w-full py-3 text-sm text-emerald-400" onClick={status === 'failed' ? reload : more}>
+      {status === 'failed' ? 'Retry loading chats' : 'Load more chats'}
+    </button>
+  ) : null;
 
   useEffect(() => {
     if (!menuOpen) return; // only listen when a context menu is actually open
@@ -73,59 +77,14 @@ export const Sidebar = ({ user, onLogout, onNewChat, onSelectChat, currentChatId
     return () => document.removeEventListener('click', handleClick);
   }, [menuOpen]);
 
-  const fetchChats = async () => {
-    try {
-      // Show cached immediately
-      const cachedChats = localStorage.getItem('cachedChats');
-      if (cachedChats) {
-        setChats(JSON.parse(cachedChats));
-      }
-
-      const token = localStorage.getItem('token');
-      if (!token) return;
-
-      const response = await fetchWithRetry(`${import.meta.env.VITE_API_URL}/api/chat/history`, {
-        headers: { 'Authorization': `Bearer ${token}` }
-      });
-
-      if (response.status === 401) {
-        localStorage.removeItem('token');
-        localStorage.removeItem('user');
-        localStorage.removeItem('cachedChats');
-        window.location.href = '/login';
-        return;
-      }
-
-      if (response.ok) {
-        const data = await response.json();
-        setChats(data);
-        // Cache only first 4 for quick startup
-        localStorage.setItem('cachedChats', JSON.stringify(data.slice(0, 4)));
-      }
-    } catch (error) {
-      console.error('Failed to fetch chats:', error);
-    }
-  };
-
-  // ── Client-side search filter (no API call) ──────────────────────────────
-  const filteredChats = useMemo(() => {
-    if (!searchQuery.trim()) return chats;
-    const q = searchQuery.toLowerCase();
-    return chats.filter(c => c.title?.toLowerCase().includes(q));
-  }, [chats, searchQuery]);
-
-  // ── Time-grouped chats for the sidebar list ──────────────────────────────
-  const groupedChats = useMemo(() => groupChatsByTime(filteredChats), [filteredChats]);
-
   // ── Delete ───────────────────────────────────────────────────────────────
   const deleteChat = async (chatId) => {
     setDeleteConfirm(null);
     setMenuOpen(null);
 
     // Optimistic UI update — no refetch
-    setChats(prev => {
+    change(prev => {
       const updated = prev.filter(c => c._id !== chatId);
-      localStorage.setItem('cachedChats', JSON.stringify(updated.slice(0, 4)));
       return updated;
     });
 
@@ -147,12 +106,11 @@ export const Sidebar = ({ user, onLogout, onNewChat, onSelectChat, currentChatId
         throw new Error(`Failed to delete chat (${response.status})`);
       }
 
-      // Call onNewChat AFTER successful DB deletion to prevent fetchChats() from restoring it
-      if (currentChatId === chatId) onNewChat();
+      onDeleted(chatId);
     } catch (error) {
       console.error('Failed to delete chat:', error);
       toast.error('Server is waking up or unavailable — could not delete chat.');
-      fetchChats(); // Only re-fetch on actual error
+      reload();
     }
   };
 
@@ -166,9 +124,8 @@ export const Sidebar = ({ user, onLogout, onNewChat, onSelectChat, currentChatId
   const saveRename = async (chatId) => {
     if (!editTitle.trim()) return;
     // Optimistic update
-    setChats(prev => {
+    change(prev => {
       const updated = prev.map(c => c._id === chatId ? { ...c, title: editTitle } : c);
-      localStorage.setItem('cachedChats', JSON.stringify(updated.slice(0, 4)));
       return updated;
     });
     setEditingId(null);
@@ -187,8 +144,10 @@ export const Sidebar = ({ user, onLogout, onNewChat, onSelectChat, currentChatId
         localStorage.removeItem('cachedChats');
         window.location.href = '/login';
       }
-    } catch (error) {
-      console.error('Failed to rename chat:', error);
+      if (!response.ok) throw new Error('Rename failed');
+    } catch {
+      toast.error('Failed to rename chat');
+      reload();
     }
   };
 
@@ -233,7 +192,7 @@ export const Sidebar = ({ user, onLogout, onNewChat, onSelectChat, currentChatId
         <div className="flex-1 overflow-y-auto p-3 sm:p-4 scrollbar-thin scrollbar-thumb-white/10 scrollbar-track-transparent">
           {!user || user.id === 'guest' ? (
             <div className="text-gray-400 text-sm text-center py-4">Login to save chat history</div>
-          ) : chats.length === 0 ? (
+          ) : chats.length === 0 && !paging ? (
             <div className="text-gray-400 text-sm text-center py-4">No chats yet</div>
           ) : (
             <div className="space-y-4">
@@ -333,6 +292,7 @@ export const Sidebar = ({ user, onLogout, onNewChat, onSelectChat, currentChatId
                   </div>
                 </div>
               ))}
+              {paging}
             </div>
           )}
         </div>
@@ -371,14 +331,14 @@ export const Sidebar = ({ user, onLogout, onNewChat, onSelectChat, currentChatId
       <AnimatePresence>
         {searchOpen && (
           <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 sm:p-6 overflow-hidden">
-            <motion.div
+            <Motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               className="absolute inset-0 bg-black/70 backdrop-blur-md"
               onClick={() => { setSearchOpen(false); setSearchQuery(''); }}
             />
-            <motion.div
+            <Motion.div
               initial={{ opacity: 0, scale: 0.95, y: 20 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 20 }}
@@ -411,6 +371,7 @@ export const Sidebar = ({ user, onLogout, onNewChat, onSelectChat, currentChatId
                 <input
                   autoFocus
                   type="text"
+                  maxLength={256}
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Type to search conversations..."
@@ -423,13 +384,13 @@ export const Sidebar = ({ user, onLogout, onNewChat, onSelectChat, currentChatId
                   {searchQuery ? 'Search Results' : 'Recent Conversations'}
                 </h4>
                 <div className="h-px bg-gradient-to-r from-white/[0.08] to-transparent flex-1" />
-                <span className="text-xs text-gray-500 font-medium">{filteredChats.length} chats</span>
+                <span className="text-xs text-gray-500 font-medium">{chats.length}{more ? '+' : ''} chats</span>
               </div>
 
               <div className="flex-1 overflow-y-auto pr-2 -mr-2 scrollbar-thin scrollbar-thumb-white/10 scrollbar-track-transparent pb-4">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  {filteredChats.map((chat, idx) => (
-                    <motion.button
+                  {chats.map((chat, idx) => (
+                    <Motion.button
                       initial={{ opacity: 0, y: 10 }}
                       animate={{ opacity: 1, y: 0 }}
                       transition={{ delay: Math.min(idx * 0.04, 0.4) }}
@@ -451,21 +412,22 @@ export const Sidebar = ({ user, onLogout, onNewChat, onSelectChat, currentChatId
                           {chat.updatedAt ? new Date(chat.updatedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'Chat'}
                         </span>
                       </div>
-                    </motion.button>
+                    </Motion.button>
                   ))}
                 </div>
 
-                {filteredChats.length === 0 && searchQuery && (
-                  <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="text-center py-12">
+                {paging}
+                {chats.length === 0 && !paging && searchQuery && (
+                  <Motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="text-center py-12">
                     <div className="mx-auto w-14 h-14 rounded-2xl bg-[#17181c] border border-white/5 flex items-center justify-center mb-4">
                       <Search className="w-7 h-7 text-gray-500" />
                     </div>
                     <p className="text-gray-300 font-semibold text-lg">No results found</p>
                     <p className="text-sm text-gray-500 mt-2">Try different keywords to find your conversation</p>
-                  </motion.div>
+                  </Motion.div>
                 )}
               </div>
-            </motion.div>
+            </Motion.div>
           </div>
         )}
       </AnimatePresence>
@@ -474,14 +436,14 @@ export const Sidebar = ({ user, onLogout, onNewChat, onSelectChat, currentChatId
       <AnimatePresence>
         {deleteConfirm && (
           <div className="fixed inset-0 z-50 flex items-center justify-center px-4">
-            <motion.div
+            <Motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               className="absolute inset-0 bg-black/60 backdrop-blur-sm"
               onClick={() => setDeleteConfirm(null)}
             />
-            <motion.div
+            <Motion.div
               initial={{ opacity: 0, scale: 0.95, y: 10 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 10 }}
@@ -512,7 +474,7 @@ export const Sidebar = ({ user, onLogout, onNewChat, onSelectChat, currentChatId
                   Delete Forever
                 </button>
               </div>
-            </motion.div>
+            </Motion.div>
           </div>
         )}
       </AnimatePresence>

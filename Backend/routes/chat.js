@@ -1,5 +1,6 @@
 import express from 'express';
 import crypto from 'crypto';
+import { historyPage, historyResult, historyOrder } from '../utils/chatHistory.js';
 import Chat from '../models/Chat.js';
 import { authenticate } from '../middleware/auth.js';
 import { deleteFromCloudinary } from '../utils/uploadToCloudinary.js';
@@ -8,10 +9,13 @@ const router = express.Router();
 
 router.get('/history', authenticate, async (req, res) => {
   try {
-    const chats = await Chat.find({ userId: req.userId })
-      .sort({ updatedAt: -1 })
-      .select('title createdAt updatedAt');
-    res.json(chats);
+    const page = historyPage(req.userId, req.query);
+    if (!page) return res.status(400).json({ error: 'Invalid history query' });
+    const query = Chat.find(page.filter).sort(historyOrder).select('title createdAt updatedAt').lean();
+    // Older clients expect the complete array when no pagination parameters are sent.
+    if (!Object.keys(req.query).length) return res.json(await query);
+    const rows = await query.limit(page.size + 1);
+    res.json(historyResult(rows, page.size));
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -19,7 +23,7 @@ router.get('/history', authenticate, async (req, res) => {
 
 router.get('/:chatId', authenticate, async (req, res) => {
   try {
-    const chat = await Chat.findOne({ _id: req.params.chatId, userId: req.userId });
+    const chat = await Chat.findOne({ _id: req.params.chatId, userId: req.userId }).lean();
     if (!chat) {
       return res.status(404).json({ error: 'Chat not found' });
     }
@@ -34,19 +38,19 @@ router.post('/save', authenticate, async (req, res) => {
     const { chatId, messages, title, uploadedFile } = req.body;
     
     if (chatId) {
-      const existingChat = await Chat.findOne({ _id: chatId, userId: req.userId });
-      if (!existingChat) {
-        return res.status(404).json({ error: 'Chat not found' });
-      }
-      const updateData = { messages, title, updatedAt: Date.now() };
+      const updateData = { $set: { messages, updatedAt: new Date() } };
+      if (title !== undefined) updateData.$set.title = title;
       if (uploadedFile) {
         updateData.$push = { uploadedFiles: uploadedFile };
       }
-      const chat = await Chat.findOneAndUpdate(
+      const query = Chat.findOneAndUpdate(
         { _id: chatId, userId: req.userId },
         updateData,
         { new: true }
       );
+      if (req.query.summary === '1') query.select('title createdAt updatedAt');
+      const chat = await query.lean();
+      if (!chat) return res.status(404).json({ error: 'Chat not found' });
       return res.json(chat);
     }
     
@@ -57,6 +61,10 @@ router.post('/save', authenticate, async (req, res) => {
       uploadedFiles: uploadedFile ? [uploadedFile] : []
     });
     await chat.save();
+    if (req.query.summary === '1') {
+      const { _id, title, createdAt, updatedAt } = chat;
+      return res.json({ _id, title, createdAt, updatedAt });
+    }
     res.json(chat);
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -69,7 +77,8 @@ router.put('/:chatId/rename', authenticate, async (req, res) => {
       { _id: req.params.chatId, userId: req.userId },
       { title: req.body.title },
       { new: true }
-    );
+    ).select('title createdAt updatedAt').lean();
+    if (!chat) return res.status(404).json({ error: 'Chat not found' });
     res.json(chat);
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -93,7 +102,7 @@ router.post('/:chatId/share', authenticate, async (req, res) => {
 
 router.get('/shared/:shareToken', async (req, res) => {
   try {
-    const chat = await Chat.findOne({ shareToken: req.params.shareToken }).select('-userId');
+    const chat = await Chat.findOne({ shareToken: req.params.shareToken }).select('-userId').lean();
     if (!chat) return res.status(404).json({ error: 'Chat not found' });
     res.json(chat);
   } catch (error) {

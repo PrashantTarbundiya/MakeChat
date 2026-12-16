@@ -1,12 +1,9 @@
-import React, { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
 import Lenis from 'lenis';
 
 export const SmoothScroll = ({ children }) => {
-  const lenisRef = useRef(null);
-
   useEffect(() => {
-    // Initialize Lenis with premium configuration
-    lenisRef.current = new Lenis({
+    const lenis = new Lenis({
       duration: 1.2,
       easing: (t) => Math.min(1, 1.001 - Math.pow(2, -10 * t)),
       direction: 'vertical',
@@ -17,15 +14,17 @@ export const SmoothScroll = ({ children }) => {
       touchMultiplier: 2,
     });
 
+    let frame;
     const raf = (time) => {
-      lenisRef.current?.raf(time);
-      requestAnimationFrame(raf);
+      lenis.raf(time);
+      frame = requestAnimationFrame(raf);
     };
 
-    requestAnimationFrame(raf);
+    frame = requestAnimationFrame(raf);
 
     return () => {
-      lenisRef.current?.destroy();
+      cancelAnimationFrame(frame);
+      lenis.destroy();
     };
   }, []);
 

@@ -1,7 +1,20 @@
 const API_URL = import.meta.env.VITE_API_URL;
 const RETRYABLE_STATUSES = new Set([502, 503, 504]);
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+function sleep(ms, signal) {
+  return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', abort);
+      resolve();
+    }, ms);
+    function abort() {
+      clearTimeout(timer);
+      reject(signal.reason);
+    }
+    signal?.addEventListener('abort', abort, { once: true });
+  });
+}
 
 let warmupPromise = null;
 
@@ -40,7 +53,7 @@ export async function fetchWithRetry(url, options = {}, { retries = 3, baseDelay
       lastError = err;
     }
 
-    await sleep(baseDelayMs * Math.pow(1.5, attempt));
+    await sleep(baseDelayMs * Math.pow(1.5, attempt), options.signal);
   }
 
   throw lastError;
