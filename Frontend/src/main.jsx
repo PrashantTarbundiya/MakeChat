@@ -2,7 +2,8 @@ import { GoogleCallback } from './pages/GoogleCallback.jsx';
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
-import { Toaster } from 'react-hot-toast'
+import { Toaster, toast } from 'react-hot-toast'
+import { registerServiceWorker } from './utils/pwa.js'
 import './index.css'
 import GoogleAnalytics from './components/GoogleAnalytics.jsx'
 import { Login } from './pages/Login.jsx'
@@ -70,3 +71,24 @@ createRoot(document.getElementById('root')).render(
     <Root />
   </StrictMode>,
 )
+
+registerServiceWorker((applyUpdate) => {
+  toast(
+    (t) => (
+      <div className="flex items-center gap-3 text-sm">
+        <span>New MakeChat version ready.</span>
+        <button
+          type="button"
+          onClick={() => {
+            toast.dismiss(t.id);
+            applyUpdate();
+          }}
+          className="rounded-lg bg-emerald-500/20 border border-emerald-500/30 px-2.5 py-1 text-emerald-300 font-medium hover:bg-emerald-500/30"
+        >
+          Update
+        </button>
+      </div>
+    ),
+    { id: 'pwa-update', duration: Infinity },
+  );
+});
