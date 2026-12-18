@@ -1,4 +1,5 @@
-import { Component, lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { lazyFeature } from '../utils/lazyFeature.jsx';
+import { Component, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Maximize2, X } from 'lucide-react';
 import { visualKind, artifactFrom } from '../utils/workspace';
 import { scene, validGeometry } from '../utils/visuals';
@@ -6,8 +7,8 @@ import { sceneDocument } from '../utils/scene';
 import { SceneFrame } from './SceneFrame';
 import { chartOption } from '../utils/workspaceChart';
 
-const Chart = lazy(() => import('./ChartEngine'));
-const Model = lazy(() => import('./SceneCanvas').then((m) => ({ default: m.SceneCanvas })));
+const Chart = lazyFeature(() => import('./ChartEngine'), 'the chart');
+const Model = lazyFeature(() => import('./SceneCanvas').then((m) => ({ default: m.SceneCanvas })), 'the 3D preview');
 
 class PreviewError extends Component {
   state = { failed: false };

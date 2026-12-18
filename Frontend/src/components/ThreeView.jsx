@@ -1,12 +1,13 @@
+import { lazyFeature } from '../utils/lazyFeature.jsx';
 import { validGeometry } from '../utils/visuals';
 import { GenerationLoader } from './GenerationLoader';
 import { SceneFrame } from './SceneFrame';
 import { sceneDocument } from '../utils/scene';
-import { lazy, Suspense, useEffect, useMemo, useState, useRef } from 'react';
+import { Suspense, useEffect, useMemo, useState, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Maximize2, X, Box, ZoomIn, Maximize, RotateCw, RotateCcw, Gauge } from 'lucide-react';
 
-const GeometryScene = lazy(() => import('./GeometryScene'));
+const GeometryScene = lazyFeature(() => import('./GeometryScene'), 'the 3D scene');
 
 function isExpertCode(str) {
   if (typeof str !== 'string') return false;

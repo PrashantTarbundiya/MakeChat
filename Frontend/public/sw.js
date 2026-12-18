@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'makechat-v1';
+const CACHE_VERSION = 'makechat-v2';
 const SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const ASSET_CACHE = `${CACHE_VERSION}-assets`;
 
@@ -31,7 +31,7 @@ self.addEventListener('activate', (event) => {
       .then((keys) =>
         Promise.all(
           keys
-            .filter((key) => !key.startsWith(CACHE_VERSION))
+            .filter((key) => key.startsWith('makechat-') && !key.startsWith(CACHE_VERSION + '-'))
             .map((key) => caches.delete(key)),
         ),
       )
@@ -55,6 +55,12 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  // Never let a navigation fallback poison a hashed module URL.
+  if (url.pathname.startsWith('/assets/')) {
+    event.respondWith(loadAsset(event));
+    return;
+  }
+
   // SPA navigation: network-first so new deployments arrive right away, with offline shell fallback.
   if (request.mode === 'navigate') {
     event.respondWith(
@@ -71,23 +77,6 @@ self.addEventListener('fetch', (event) => {
           if (shell) return shell;
           return (await caches.match('/offline.html')) || Response.error();
         }),
-    );
-    return;
-  }
-
-  // Hashed Vite assets under /assets/ are immutable and safe to serve cache-first.
-  if (url.pathname.startsWith('/assets/')) {
-    event.respondWith(
-      caches.match(request).then((cached) => {
-        if (cached) return cached;
-        return fetch(request).then((response) => {
-          if (response && response.ok && response.type === 'basic') {
-            const copy = response.clone();
-            caches.open(ASSET_CACHE).then((cache) => cache.put(request, copy)).catch(() => null);
-          }
-          return response;
-        });
-      }),
     );
     return;
   }
@@ -110,3 +99,19 @@ self.addEventListener('fetch', (event) => {
     );
   }
 });
+
+async function loadAsset(event) {
+  const { request } = event;
+  const cache = await caches.open(ASSET_CACHE).catch(() => null);
+  const cached = await cache?.match(request).catch(() => null);
+  const isHtml = (response) => /^text\/html\b/i.test(response.headers.get('content-type') || '');
+  if (cached && !isHtml(cached)) return cached;
+
+  const response = await fetch(request);
+  if (isHtml(response)) return new Response(null, { status: 404 });
+  if (cache && response.ok && response.type === 'basic') {
+    // Start streaming the module to the tab while storage writes in the background.
+    event.waitUntil(cache.put(request, response.clone()).catch(() => null));
+  }
+  return response;
+}

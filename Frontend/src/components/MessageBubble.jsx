@@ -1,3 +1,4 @@
+import { lazyFeature } from '../utils/lazyFeature.jsx';
 import { ThinkingView } from './ThinkingView';
 import { MediaPreview } from './MediaPreview';
 import { GenerationLoader } from './GenerationLoader';
@@ -7,7 +8,7 @@ import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import { escapeXml } from '../utils/escapeXml';
 import { Copy, Check, X, Maximize2, ZoomIn, ZoomOut, Download, Maximize, Sun, Moon, ArrowUp } from 'lucide-react';
-import { createContext, useContext, useState, useEffect, useMemo, useCallback, useRef, lazy, Suspense } from 'react';
+import { createContext, useContext, useState, useEffect, useMemo, useCallback, useRef, Suspense } from 'react';
 import { motion as Motion, AnimatePresence } from 'framer-motion';
 import { parseMap } from '../utils/mapReply.js';
 import { normalizeMath } from '../utils/answerMath.js';
@@ -16,7 +17,7 @@ import { FileDownloadButton } from './FileDownloadButton';
 import { BentoDashboard } from './BentoDashboard';
 
 function deferred(load, kind) {
-  const Component = lazy(load);
+  const Component = lazyFeature(load, kind === '3d' ? 'the 3D viewer' : `the ${kind}`);
   return function DeferredRenderer(props) {
     return <Suspense fallback={kind==='normal'?null:<GenerationLoader kind={kind} stage="opening" />}><Component {...props} /></Suspense>;
   };
@@ -25,8 +26,12 @@ function deferred(load, kind) {
 const ChartView = deferred(() => import('./Charts'), 'chart');
 const ThreeView = deferred(() => import('./ThreeView').then(m => ({ default: m.ThreeView })), '3d');
 const ReactPlayer = deferred(() => import('react-player'), 'video');
-const SyntaxHighlighter = lazy(() => import('./CodeHighlight'));
-const MathBlock = lazy(() => import('./MathBlock'));
+const SyntaxHighlighter = lazyFeature(() => import('./CodeHighlight'), 'syntax highlighting', {
+  fallback: ({ children }) => <pre className="p-3 whitespace-pre-wrap">{children}</pre>,
+});
+const MathBlock = lazyFeature(() => import('./MathBlock'), 'math formatting', {
+  fallback: ({ math }) => <code>{math}</code>,
+});
 const CsvDataTable = deferred(() => import('./CsvDataTable'), 'table');
 
 const MapView = deferred(() => import('./MapView'), 'map');
@@ -97,7 +102,8 @@ const parseChartJSON = (raw) => {
 };
 
 const ChartBlockRenderer = ({ codeString, onSendMessage }) => {
-  const [rawJson, setRawJson] = useState(codeString);
+  const [editedJson, setEditedJson] = useState(null);
+  const rawJson = editedJson ?? codeString;
   const [editing, setEditing] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const chartRef = useRef(null);
@@ -160,7 +166,7 @@ const ChartBlockRenderer = ({ codeString, onSendMessage }) => {
               <div className="space-y-2">
                 <textarea
                   value={rawJson}
-                  onChange={(e) => setRawJson(e.target.value)}
+                  onChange={(e) => setEditedJson(e.target.value)}
                   className="w-full h-32 bg-black/30 border border-white/20 rounded-lg p-2 text-[11px] text-gray-300 font-mono resize-y"
                   placeholder="Paste or fix JSON here..."
                 />
@@ -559,6 +565,7 @@ function MarkdownCode({ node, inline, className, children, ...props }) {
 
   // Render inline chart from ```chart blocks
   if (match && match[1].toLowerCase() === 'chart') {
+    if (streaming && !parseChartJSON(codeString)) return <GenerationLoader kind="chart" stage="building" />;
     return <ChartBlockRenderer codeString={codeString} onSendMessage={onSendMessage} />;
   }
 
@@ -581,7 +588,7 @@ function MarkdownCode({ node, inline, className, children, ...props }) {
   }
 
   if (match && match[1].toLowerCase() === 'bento') {
-    return <BentoDashboard dataString={codeString} />;
+    return <BentoDashboard dataString={codeString} streaming={streaming} />;
   }
 
   const language = match ? match[1].toLowerCase() : '';

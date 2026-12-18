@@ -9,7 +9,7 @@ function notifyListeners() {
 
 if (typeof window !== 'undefined') {
   window.addEventListener('beforeinstallprompt', (event) => {
-    event.preventDefault();
+    // Leave the browser's own install UI available on routes without an install button.
     deferredPrompt = event;
     notifyListeners();
   });
@@ -39,6 +39,7 @@ export function usePwaInstall() {
       setCanInstall(Boolean(deferredPrompt) && !installed);
     };
     listeners.add(sync);
+    sync();
 
     const media = window.matchMedia?.('(display-mode: standalone)');
     media?.addEventListener?.('change', sync);
@@ -51,11 +52,16 @@ export function usePwaInstall() {
 
   const installApp = async () => {
     if (!deferredPrompt) return false;
-    deferredPrompt.prompt();
-    const choice = await deferredPrompt.userChoice.catch(() => null);
+    const prompt = deferredPrompt;
     deferredPrompt = null;
     notifyListeners();
-    return choice?.outcome === 'accepted';
+    try {
+      await prompt.prompt();
+      return (await prompt.userChoice)?.outcome === 'accepted';
+    } catch {
+      // The native install UI may already have consumed this one-shot event.
+      return false;
+    }
   };
 
   return { canInstall, isInstalled, installApp };
@@ -71,12 +77,23 @@ export function registerServiceWorker(onUpdateAvailable) {
 
   window.addEventListener('load', async () => {
     try {
+      if (import.meta.env.DEV) {
+        // Older builds registered a worker on Vite's origin, including its dev module URLs.
+        const registration = await navigator.serviceWorker.getRegistration('/');
+        if (registration?.active?.scriptURL === new URL('/sw.js', location.origin).href) {
+          await registration.unregister();
+        }
+        return;
+      }
       const registration = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+      let updateRequested = false;
+      const offerUpdate = (worker) => onUpdateAvailable?.(() => {
+        updateRequested = true;
+        worker.postMessage({ type: 'SKIP_WAITING' });
+      });
 
       if (registration.waiting && navigator.serviceWorker.controller) {
-        onUpdateAvailable?.(() => {
-          registration.waiting?.postMessage({ type: 'SKIP_WAITING' });
-        });
+        offerUpdate(registration.waiting);
       }
 
       registration.addEventListener('updatefound', () => {
@@ -84,16 +101,14 @@ export function registerServiceWorker(onUpdateAvailable) {
         if (!installing) return;
         installing.addEventListener('statechange', () => {
           if (installing.state === 'installed' && navigator.serviceWorker.controller) {
-            onUpdateAvailable?.(() => {
-              installing.postMessage({ type: 'SKIP_WAITING' });
-            });
+            offerUpdate(installing);
           }
         });
       });
 
       let refreshing = false;
       navigator.serviceWorker.addEventListener('controllerchange', () => {
-        if (refreshing) return;
+        if (!updateRequested || refreshing) return;
         refreshing = true;
         window.location.reload();
       });

@@ -1,3 +1,4 @@
+import { lazyFeature } from './utils/lazyFeature.jsx';
 import { GoogleCallback } from './pages/GoogleCallback.jsx';
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -9,10 +10,10 @@ import GoogleAnalytics from './components/GoogleAnalytics.jsx'
 import { Login } from './pages/Login.jsx'
 import { Signup } from './pages/Signup.jsx'
 import { ForgotPassword } from './pages/ForgotPassword.jsx'
-import { lazy, Suspense, useState } from 'react'
+import { Suspense, useState } from 'react'
 
-const App = lazy(() => import('./App.jsx'));
-const LandingPage = lazy(() => import('./pages/LandingPage.jsx'));
+const App = lazyFeature(() => import('./App.jsx'), 'MakeChat');
+const LandingPage = lazyFeature(() => import('./pages/LandingPage.jsx'), 'the home page');
 
 export const Root = () => {
   const [user, setUser] = useState(() => {

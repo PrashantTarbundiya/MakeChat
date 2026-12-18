@@ -1,3 +1,4 @@
+import { lazyFeature } from '../utils/lazyFeature.jsx';
 import Markdown from 'react-markdown';
 import { Flow, Team, Analytics } from './Workflow';
 import {
@@ -15,7 +16,7 @@ import {
 } from 'lucide-react';
 import { Brain, Board } from './Visuals';
 import { Box, Network, LayoutDashboard } from 'lucide-react';
-import { lazy, Suspense, createElement } from 'react';
+import { Suspense, createElement } from 'react';
 import { Tasks, Runner } from './Tasks';
 import { ListChecks, SquareTerminal } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -25,7 +26,7 @@ import { Expand, FocusView, Visual } from './WorkspacePreview';
 import { Maximize2, Minimize2, Trash2 } from 'lucide-react';
 import { workspace, visualKind } from '../utils/workspace';
 import './workspace.css';
-const Studio = lazy(() => import('./Studio'));
+const Studio = lazyFeature(() => import('./Studio'), 'the 3D studio');
 const tabs = {
   Projects: Folder,
   Artifacts: PanelsTopLeft,

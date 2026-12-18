@@ -4,11 +4,11 @@ const api = import.meta.env.VITE_API_URL?.trim().replace(/\/+$/, '');
 const local = import.meta.env.DEV && /^http:\/\/(localhost|127\.0\.0\.1):8000$/.test(api);
 const healthUrl = local ? '/__makechat_ready' : api + '/health';
 export const connection = createReadiness(async () => {
-  const res = await fetch(healthUrl, { cache: 'no-store', signal: AbortSignal.timeout(5000) });
+  const res = await fetch(healthUrl, { cache: 'no-store', signal: AbortSignal.timeout(local ? 5000 : 12000) });
   if (!res.ok) return;
   const health = await res.json();
   return { ...health, dbConnected: health.dbConnected ?? health.status === 'ok' };
-});
+}, { freshMs: local ? 15000 : 60000 });
 
 const transient = new Set([502, 503, 504]);
 function delay(ms, signal) {

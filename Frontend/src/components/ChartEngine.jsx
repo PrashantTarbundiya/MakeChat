@@ -1,4 +1,5 @@
-import { forwardRef, lazy, Suspense } from 'react';
+import { lazyFeature } from '../utils/lazyFeature.jsx';
+import { forwardRef, Suspense } from 'react';
 import ReactEChartsCore from 'echarts-for-react/esm/core';
 import { init, dispose, getInstanceByDom, use as registerCharts } from 'echarts/core';
 import { BarChart, LineChart, PieChart, ScatterChart, GraphChart } from 'echarts/charts';
@@ -30,7 +31,7 @@ registerCharts([
   SVGRenderer,
 ]);
 const engine = { init, dispose, getInstanceByDom };
-const FullChart = lazy(() => import('echarts-for-react'));
+const FullChart = lazyFeature(() => import('echarts-for-react'), 'the chart');
 
 export default forwardRef(function ChartEngine(props, ref) {
   if (!needsFullChart(props.option)) return <ReactEChartsCore ref={ref} echarts={engine} {...props} />;

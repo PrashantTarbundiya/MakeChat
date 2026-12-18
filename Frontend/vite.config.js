@@ -62,7 +62,16 @@ export default defineConfig(({ mode }) => {
         },
       },
     },
+    // Keep late chart and math imports on the same optimized React runtime as the shell.
+    optimizeDeps: {
+      include: [
+        'react', 'react-dom', 'react-dom/client', 'react/jsx-runtime', 'react/jsx-dev-runtime',
+        'echarts-for-react', 'echarts-for-react/esm/core', 'echarts', 'echarts/core',
+        'echarts/charts', 'echarts/components', 'echarts/features', 'echarts/renderers', 'katex',
+      ],
+    },
     resolve: {
+      dedupe: ['react', 'react-dom'],
       alias: {
         '@': path.resolve(root, 'src'),
       },

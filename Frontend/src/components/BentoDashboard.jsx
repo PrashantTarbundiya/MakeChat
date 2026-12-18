@@ -1,17 +1,15 @@
 import React from 'react';
 import { TrendingUp, TrendingDown, Clock, Activity, BarChart2, Newspaper, Globe } from 'lucide-react';
 import { motion as Motion } from 'framer-motion';
+import { parseDashboard } from '../utils/dashboard.js';
 
-export const BentoDashboard = ({ dataString }) => {
-  let data;
-  try {
-    data = JSON.parse(dataString);
-  } catch (err) {
-    console.error('Failed to parse bento dashboard data:', err);
-    return <div className="text-red-400 text-sm">Failed to load dashboard data.</div>;
+export const BentoDashboard = ({ dataString, streaming }) => {
+  const data = parseDashboard(dataString);
+  if (!data) {
+    if (streaming) return <span role="status">Building dashboard…</span>;
+    return <pre className="whitespace-pre-wrap text-sm">{dataString}</pre>;
   }
-
-  const { keyStats = [], news = [], sentiment = { score: 50, label: 'Neutral' } } = data;
+  const { keyStats, news, sentiment } = data;
 
   const getSentimentColor = (score) => {
     if (score >= 70) return 'text-emerald-400';
@@ -56,7 +54,7 @@ export const BentoDashboard = ({ dataString }) => {
       </Motion.div>
 
       {/* Sentiment Gauge Widget */}
-      <Motion.div
+      {sentiment && <Motion.div
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ delay: 0.1 }}
@@ -83,7 +81,7 @@ export const BentoDashboard = ({ dataString }) => {
           <div className="text-3xl font-bold bg-clip-text text-transparent bg-gradient-to-t from-white/80 to-white">{sentiment.score}</div>
         </div>
         <div className={`font-semibold tracking-wide z-10 ${getSentimentColor(sentiment.score)}`}>{sentiment.label}</div>
-      </Motion.div>
+      </Motion.div>}
 
       {/* Live News Ticker Widget */}
       <Motion.div

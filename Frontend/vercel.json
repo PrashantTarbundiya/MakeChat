@@ -23,6 +23,12 @@
     }
   ],
   "rewrites": [
-    { "source": "/(.*)", "destination": "/index.html" }
+    { "source": "/login", "destination": "/index.html" },
+    { "source": "/signup", "destination": "/index.html" },
+    { "source": "/forgot-password", "destination": "/index.html" },
+    { "source": "/auth/google/callback", "destination": "/index.html" },
+    { "source": "/share/:token", "destination": "/index.html" },
+    { "source": "/chat", "destination": "/index.html" },
+    { "source": "/chat/:chatId", "destination": "/index.html" }
   ]
 }

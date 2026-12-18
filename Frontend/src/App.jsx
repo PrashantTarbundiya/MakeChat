@@ -1,3 +1,4 @@
+import { lazyFeature } from './utils/lazyFeature.jsx';
 import { GenerationLoader } from './components/GenerationLoader';
 import { livePresentation, replyActivity } from './utils/generationProgress';
 import { answerText } from './utils/replyFiles.js';
@@ -29,8 +30,8 @@ import toast from 'react-hot-toast';
 import { connection } from "@/utils/apiFetch";
 import { useConversation } from './useConversation';
 
-const Workspace = React.lazy(()=>import('./components/Workspace'));
-const ExtensionsModal = React.lazy(() => import('./components/ExtensionsModal'));
+const Workspace = lazyFeature(()=>import('./components/Workspace'), 'Workspace', { overlay: true });
+const ExtensionsModal = lazyFeature(() => import('./components/ExtensionsModal'), 'Apps', { overlay: true });
 
 // Streaming updates only redraw this subtree, independent of conversation length.
 function LiveReply({ run, connectivity }) {
