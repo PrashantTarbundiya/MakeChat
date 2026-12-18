@@ -136,7 +136,7 @@ export const extractChartData = (codeString) => {
     }
 
     return null;
-  } catch (e) {
+  } catch {
     return null;
   }
 };

@@ -1,7 +1,6 @@
 export const EditMessage = ({ value, onChange, onSave, onCancel, role, onRemoveFile }) => {
   const imageMatch = value.match(/!\[.*?\]\((https?:\/\/[^)]+)\)/);
   const docMatch = value.match(/📄\s+([^\n]+)/);
-  const hasFile = imageMatch || docMatch;
   
   let textOnly = value;
   if (imageMatch) textOnly = value.replace(/!\[.*?\]\(https?:\/\/[^)]+\)/, '').trim();

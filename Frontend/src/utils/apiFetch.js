@@ -1,60 +1,54 @@
-const API_URL = import.meta.env.VITE_API_URL;
-const RETRYABLE_STATUSES = new Set([502, 503, 504]);
+import { createReadiness } from './readiness.js';
 
-function sleep(ms, signal) {
+const api = import.meta.env.VITE_API_URL?.trim().replace(/\/+$/, '');
+const local = import.meta.env.DEV && /^http:\/\/(localhost|127\.0\.0\.1):8000$/.test(api);
+const healthUrl = local ? '/__makechat_ready' : api + '/health';
+export const connection = createReadiness(async () => {
+  const res = await fetch(healthUrl, { cache: 'no-store', signal: AbortSignal.timeout(5000) });
+  if (!res.ok) return;
+  const health = await res.json();
+  return { ...health, dbConnected: health.dbConnected ?? health.status === 'ok' };
+});
+
+const transient = new Set([502, 503, 504]);
+function delay(ms, signal) {
   return new Promise((resolve, reject) => {
     signal?.throwIfAborted();
+    const abort = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
     const timer = setTimeout(() => {
       signal?.removeEventListener('abort', abort);
       resolve();
     }, ms);
-    function abort() {
-      clearTimeout(timer);
-      reject(signal.reason);
-    }
     signal?.addEventListener('abort', abort, { once: true });
   });
 }
 
-let warmupPromise = null;
-
-/**
- * Quietly pings /health once per page load to wake up sleeping backend instances (e.g., Render free tier).
- */
-export const warmUpBackend = () => {
-  if (!API_URL || warmupPromise) return warmupPromise;
-  warmupPromise = fetch(`${API_URL}/health`, { method: 'GET', mode: 'cors' })
-    .catch(() => null);
-  return warmupPromise;
-};
-
-/**
- * Fetch wrapper that retries transient 502/503/504 responses and proxy-level network failures
- * (which browsers surface as TypeError: Failed to fetch when an upstream 503 lacks CORS headers).
- */
-export async function fetchWithRetry(url, options = {}, { retries = 3, baseDelayMs = 1500 } = {}) {
-  let lastError;
-
-  for (let attempt = 0; attempt <= retries; attempt++) {
-    if (options.signal?.aborted) {
-      throw new DOMException('Aborted', 'AbortError');
-    }
-
+export async function fetchWithRetry(url, options = {}, settings = {}) {
+  const { signal, keepalive, method = 'GET' } = options;
+  if (keepalive) return fetch(url, options);
+  const safeRead = method === 'GET' || method === 'HEAD';
+  const retries = settings.retries ?? (safeRead ? 2 : 0);
+  for (let attempt = 0; ; attempt++) {
+    await connection.wait(signal);
+    signal?.throwIfAborted();
     try {
       const response = await fetch(url, options);
-      if (!RETRYABLE_STATUSES.has(response.status) || attempt === retries) {
-        return response;
-      }
-      lastError = new Error(`Server temporarily unavailable (${response.status})`);
+      if (!transient.has(response.status)) return response;
+      connection.invalidate();
+      // Never replay an ambiguous create. Only retry if the backend explicitly
+      // rejected the request before the write handler could run.
+      const beforeHandler = response.headers.get('X-MakeChat-Retry') === 'before-handler';
+      const limit = beforeHandler ? Math.max(retries, 1) : retries;
+      if (attempt >= limit) return response;
+      response.body?.cancel().catch(() => {});
     } catch (err) {
-      if (err.name === 'AbortError' || attempt === retries) {
-        throw err;
-      }
-      lastError = err;
+      if (signal?.aborted || err.name === 'AbortError') throw err;
+      connection.invalidate();
+      if (attempt >= retries) throw new Error('Connection interrupted. Please try again.');
     }
-
-    await sleep(baseDelayMs * Math.pow(1.5, attempt), options.signal);
+    await delay((settings.baseDelayMs ?? 600) * 2 ** attempt, signal);
   }
-
-  throw lastError;
 }

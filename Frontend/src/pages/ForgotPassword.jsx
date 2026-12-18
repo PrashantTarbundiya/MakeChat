@@ -1,3 +1,5 @@
+import { Link } from 'react-router-dom';
+import { AuthPanel, Field } from '../components/AuthPanel';
 import { useState, useEffect } from 'react';
 import toast from 'react-hot-toast';
 import { useNavigate } from 'react-router-dom';
@@ -32,7 +34,7 @@ export const ForgotPassword = () => {
       const response = await fetch(`${import.meta.env.VITE_API_URL}/api/auth/forgot-password`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email })
+        body: JSON.stringify({ email }),
       });
       const data = await response.json();
       if (response.ok) {
@@ -46,7 +48,7 @@ export const ForgotPassword = () => {
         toast.remove();
         toast.error(data.error);
       }
-    } catch (err) {
+    } catch {
       setError('Failed to send OTP');
       toast.remove();
       toast.error('Failed to send OTP');
@@ -63,7 +65,7 @@ export const ForgotPassword = () => {
       const response = await fetch(`${import.meta.env.VITE_API_URL}/api/auth/forgot-password`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email })
+        body: JSON.stringify({ email }),
       });
       const data = await response.json();
       if (response.ok) {
@@ -76,7 +78,7 @@ export const ForgotPassword = () => {
         toast.remove();
         toast.error(data.error);
       }
-    } catch (err) {
+    } catch {
       setError('Failed to resend OTP');
       toast.remove();
       toast.error('Failed to resend OTP');
@@ -93,7 +95,7 @@ export const ForgotPassword = () => {
       const response = await fetch(`${import.meta.env.VITE_API_URL}/api/auth/verify-otp`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, otp })
+        body: JSON.stringify({ email, otp }),
       });
       const data = await response.json();
       if (response.ok) {
@@ -108,7 +110,7 @@ export const ForgotPassword = () => {
         toast.remove();
         toast.error(data.error);
       }
-    } catch (err) {
+    } catch {
       setError('Failed to verify OTP');
       toast.remove();
       toast.error('Failed to verify OTP');
@@ -131,7 +133,7 @@ export const ForgotPassword = () => {
       const response = await fetch(`${import.meta.env.VITE_API_URL}/api/auth/reset-password`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, otp, newPassword })
+        body: JSON.stringify({ email, otp, newPassword }),
       });
       const data = await response.json();
       if (response.ok) {
@@ -143,7 +145,7 @@ export const ForgotPassword = () => {
         toast.remove();
         toast.error(data.error);
       }
-    } catch (err) {
+    } catch {
       setError('Failed to reset password');
       toast.remove();
       toast.error('Failed to reset password');
@@ -153,94 +155,71 @@ export const ForgotPassword = () => {
   };
 
   return (
-    <div className="flex items-center justify-center min-h-screen bg-black px-4">
-      <div className="bg-[#1F2023] p-4 sm:p-8 rounded-2xl shadow-2xl w-full max-w-md border border-gray-700">
-        <div className="flex items-center justify-center gap-3 mb-6">
-          <img src="https://res.cloudinary.com/durcxd0dn/image/upload/v1736683562/cropped_circle_image_no7c6p.png" alt="MakeChat" className="w-10 h-10" />
-          <span className="text-2xl font-bold text-white">MakeChat</span>
-        </div>
-        <h2 className="text-3xl font-bold mb-6 text-center text-white">Reset Password</h2>
-        
-
-        {step === 1 && (
-          <form onSubmit={handleRequestOtp} className="space-y-4">
-            <p className="text-gray-400 text-sm mb-4">Enter your email address and we'll send you an OTP to reset your password.</p>
-            <input
-              type="email"
-              placeholder="Email address"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="w-full px-4 py-3 bg-[#2A2A2A] border border-gray-600 rounded-lg text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-              required
-            />
-            <button disabled={isLoading} type="submit" className="w-full bg-blue-600 text-white py-3 rounded-lg hover:bg-blue-700 transition-colors font-medium disabled:opacity-50">
-              {isLoading ? 'Sending...' : 'Send OTP'}
-            </button>
-          </form>
-        )}
-
-        {step === 2 && (
-          <form onSubmit={handleVerifyOtp} className="space-y-4">
-            <p className="text-gray-400 text-sm mb-4">
-              Enter the 6-digit OTP sent to {email}.<br/>
-              <span className="text-blue-400 font-medium">Attempts remaining: {attemptsLeft}</span>
-            </p>
-            <input
-              type="text"
-              placeholder="6-digit OTP"
-              value={otp}
-              onChange={(e) => setOtp(e.target.value)}
-              className="w-full px-4 py-3 bg-[#2A2A2A] border border-gray-600 rounded-lg text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent tracking-widest text-center text-lg"
-              maxLength={6}
-              required
-            />
-            <button disabled={isLoading} type="submit" className="w-full bg-blue-600 text-white py-3 rounded-lg hover:bg-blue-700 transition-colors font-medium disabled:opacity-50">
-              {isLoading ? 'Verifying...' : 'Verify OTP'}
-            </button>
-            <div className="text-center mt-4">
-              <button 
-                type="button" 
-                onClick={handleResendOtp}
-                disabled={countdown > 0 || isLoading}
-                className="text-sm text-blue-400 hover:text-blue-300 font-medium disabled:text-gray-500 disabled:hover:text-gray-500 transition-colors"
-              >
-                {countdown > 0 ? `Resend OTP in ${Math.floor(countdown / 60)}:${(countdown % 60).toString().padStart(2, '0')}` : 'Resend OTP'}
-              </button>
-            </div>
-          </form>
-        )}
-
-        {step === 3 && (
-          <form onSubmit={handleResetPassword} className="space-y-4">
-            <p className="text-gray-400 text-sm mb-4">Enter your new password below.</p>
-            <input
-              type="password"
-              placeholder="New Password"
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              className="w-full px-4 py-3 bg-[#2A2A2A] border border-gray-600 rounded-lg text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-              required
-            />
-            <input
-              type="password"
-              placeholder="Confirm New Password"
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
-              className="w-full px-4 py-3 bg-[#2A2A2A] border border-gray-600 rounded-lg text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-              required
-            />
-            <button disabled={isLoading} type="submit" className="w-full bg-blue-600 text-white py-3 rounded-lg hover:bg-blue-700 transition-colors font-medium disabled:opacity-50">
-              {isLoading ? 'Resetting...' : 'Reset Password'}
-            </button>
-          </form>
-        )}
-
-        <div className="mt-6 text-center">
-          <button onClick={() => navigate('/login')} className="text-sm text-gray-400 hover:text-white transition-colors">
-            Back to Login
+    <AuthPanel
+      title={['', 'Reset your password', 'Check your email', 'Choose a password'][step]}
+      footer={<Link to="/login">Back to login</Link>}
+    >
+      {step === 1 && (
+        <form onSubmit={handleRequestOtp}>
+          <p>We’ll send you a code to reset your password.</p>
+          <Field
+            label="Email"
+            type="email"
+            autoComplete="email"
+            placeholder="you@example.com"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+          />
+          <button disabled={isLoading} type="submit">
+            {isLoading ? 'Sending…' : 'Send code'}
           </button>
-        </div>
-      </div>
-    </div>
+        </form>
+      )}
+      {step === 2 && (
+        <form onSubmit={handleVerifyOtp}>
+          <p>
+            Enter the six-digit code sent to {email}. You have {attemptsLeft} attempts left.
+          </p>
+          <Field
+            label="Verification code"
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            maxLength={6}
+            value={otp}
+            onChange={(e) => setOtp(e.target.value)}
+          />
+          <button type="submit" disabled={isLoading}>
+            {isLoading ? 'Verifying…' : 'Verify code'}
+          </button>
+          <button type="button" disabled={countdown > 0 || isLoading} onClick={handleResendOtp}>
+            {countdown > 0
+              ? 'Resend in ' + Math.floor(countdown / 60) + ':' + String(countdown % 60).padStart(2, '0')
+              : 'Resend code'}
+          </button>
+        </form>
+      )}
+      {step === 3 && (
+        <form onSubmit={handleResetPassword}>
+          <Field
+            label="New password"
+            type="password"
+            autoComplete="new-password"
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+          />
+          <Field
+            label="Confirm password"
+            type="password"
+            autoComplete="new-password"
+            value={confirmPassword}
+            onChange={(e) => setConfirmPassword(e.target.value)}
+          />
+          <button type="submit" disabled={isLoading}>
+            {isLoading ? 'Resetting…' : 'Reset password'}
+          </button>
+        </form>
+      )}
+      {error && <p role="alert">{error}</p>}
+    </AuthPanel>
   );
 };

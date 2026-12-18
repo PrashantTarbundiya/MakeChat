@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Connecting to MakeChat</title>
+<style>
+  body { background:#141516; color:#eee; min-height:100dvh; margin:0; display:grid; place-items:center; font:16px/1.5 system-ui; }
+  main { padding:24px; max-width:320px; }
+  p { color:#c2c6c6; }
+</style>
+</head>
+<body>
+<main><strong>MakeChat</strong><p role="status">Return to the original chat to finish connecting. If the chat was closed, start again from Apps.</p></main>
+<script>
+  const params = new URLSearchParams(location.hash.slice(1));
+  history.replaceState(null,'',location.pathname);
+  const state = params.get('state');
+  if (state && /^(?:mcx\.)?[A-Za-z0-9_-]{43}$/.test(state)) {
+    const channel = new BroadcastChannel('makechat-connect-' + state);
+    channel.onmessage = event => {
+      if (event.data !== 'received') return;
+      channel.close();
+      document.querySelector('p').textContent = 'Return to MakeChat to see the connection status.';
+      window.close();
+    };
+    channel.postMessage({receipt: params.get('result')});
+  }
+</script>
+</body></html>

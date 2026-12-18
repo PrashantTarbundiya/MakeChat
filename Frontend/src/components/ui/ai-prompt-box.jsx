@@ -1,7 +1,9 @@
+import { ExtensionBar } from '../ExtensionBar';
+import { suggestions } from '../../utils/extensions';
 import React from "react";
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
-import { ArrowUp, Paperclip, Square, X, StopCircle, Mic, Globe, BrainCog, FolderCode, Cuboid } from "lucide-react";
+import { ArrowUp, Paperclip, Square, X, StopCircle, Mic, Globe, Brain, FolderCode, Cuboid } from "lucide-react";
 import { motion as Motion, AnimatePresence } from "framer-motion";
 
 const isImageFile = (file) => file.type.startsWith("image/");
@@ -372,13 +374,14 @@ const PromptInputTextarea = ({ className, onKeyDown, disableAutosize = false, pl
   }, [value, maxHeight, disableAutosize]);
 
   const handleKeyDown = (e) => {
+    onKeyDown?.(e);
+    if (e.defaultPrevented) return;
     if (e.key === "Enter" && !e.shiftKey) {
       // Prevent default to avoid new line
       e.preventDefault();
       // Only submit if not empty or has files (handled in onSubmit)
       onSubmit?.();
     }
-    onKeyDown?.(e);
   };
 
   return (
@@ -429,6 +432,29 @@ const CustomDivider = () => (
 export const PromptInputBox = React.forwardRef((props, ref) => {
   const { onSend = () => { }, isLoading = false, placeholder = "Type your message here...", className, defaultModel = 'nemotron-super', onStop = () => { }, selectedModel: externalModel } = props;
   const [input, setInput] = React.useState("");
+  const ext = props.extensions;
+  const [cursor,setCursor] = React.useState(0);
+  const [dismissed,setDismissed] = React.useState(null);
+  const choices = ext && dismissed !== input ? suggestions(input,ext.catalog) : [];
+  const choose = item => {
+    const source = item.source;
+    if (source) {
+      const key = ['remote','hosted','stdio'].includes(source.kind) ? 'mcp' : 'connectors';
+      ext.change({ [key]: Array.from(new Set([...ext.prefs[key],source._id])) });
+    }
+    setInput(input.replace(/[/@][\w-]*$/,item.connector ? '' : item.command+' '));
+    setCursor(0);
+    promptBoxRef.current?.querySelector('textarea')?.focus();
+  };
+  const onMenuKey = event => {
+    if (!choices.length || event.nativeEvent.isComposing) return;
+    if (event.key === 'Escape') setDismissed(input);
+    else if (event.key === 'ArrowDown') setCursor((cursor+1)%choices.length);
+    else if (event.key === 'ArrowUp') setCursor((cursor+choices.length-1)%choices.length);
+    else if (event.key === 'Enter' || event.key === 'Tab') choose(choices[cursor%choices.length]);
+    else return;
+    event.preventDefault();
+  };
   const [files, setFiles] = React.useState([]);
   const [filePreviews, setFilePreviews] = React.useState({});
   const [selectedImage, setSelectedImage] = React.useState(null);
@@ -472,6 +498,7 @@ export const PromptInputBox = React.forwardRef((props, ref) => {
   const models = [
     { id: 'nemotron-super', name: 'Nemotron 550B Ultra' },
     { id: 'gpt-oss', name: 'GPT OSS' },
+    { id: 'groq', name: 'Groq · Llama 3.3' },
     { id: 'gemini-pro', name: 'Gemini Pro' },
     { id: 'deepseek-v4', name: 'DeepSeek V4 Flash' },
     { id: 'qwen-32b', name: 'Qwen 32B' },
@@ -584,7 +611,15 @@ export const PromptInputBox = React.forwardRef((props, ref) => {
         ? `${messagePrefix}${input}]`
         : input;
 
-      onSend(formattedInput, files, selectedModel);
+      const sent = onSend(formattedInput, files, selectedModel);
+      // Restore the original draft only if setup failed before a message was added.
+      sent?.then?.((accepted) => {
+        if (accepted === false) {
+          setInput(current => current || input);
+          setFiles(files);
+          setFilePreviews(filePreviews);
+        }
+      });
       setInput("");
       setFiles([]);
       setFilePreviews({});
@@ -659,7 +694,10 @@ export const PromptInputBox = React.forwardRef((props, ref) => {
             isRecording ? "h-0 overflow-hidden opacity-0" : "opacity-100"
           )}
         >
+          {ext && <ExtensionBar ext={{...ext,insert:setInput}} input={input} choices={choices}
+            cursor={cursor%Math.max(1,choices.length)} setCursor={setCursor} choose={choose} />}
           <PromptInputTextarea
+            onKeyDown={onMenuKey}
             placeholder={
               showSearch
                 ? "Search the web..."
@@ -796,36 +834,19 @@ export const PromptInputBox = React.forwardRef((props, ref) => {
 
               <button
                 type="button"
+                aria-label="Deep thinking"
+                title="Deep thinking"
+                aria-pressed={showThink}
                 onClick={() => handleToggleChange("think")}
                 className={cn(
-                  "rounded-full transition-all flex items-center gap-1 px-1.5 sm:px-2 py-1 border h-8",
+                  "rounded-full transition-colors duration-200 flex items-center justify-center gap-1.5 px-2 border h-8",
                   showThink
-                    ? "bg-[#8B5CF6]/15 border-[#8B5CF6] text-[#8B5CF6]"
-                    : "bg-transparent border-transparent text-[#9CA3AF] hover:text-[#D1D5DB]"
+                    ? "bg-emerald-400/10 border-emerald-400/25 text-emerald-300"
+                    : "bg-transparent border-transparent text-[#9CA3AF] hover:text-white hover:bg-white/5"
                 )}
               >
-                <div className="w-5 h-5 flex items-center justify-center flex-shrink-0">
-                  <Motion.div
-                    animate={{ rotate: showThink ? 360 : 0, scale: showThink ? 1.1 : 1 }}
-                    whileHover={{ rotate: showThink ? 360 : 15, scale: 1.1, transition: { type: "spring", stiffness: 300, damping: 10 } }}
-                    transition={{ type: "spring", stiffness: 260, damping: 25 }}
-                  >
-                    <BrainCog className={cn("w-4 h-4", showThink ? "text-[#8B5CF6]" : "text-inherit")} />
-                  </Motion.div>
-                </div>
-                <AnimatePresence>
-                  {showThink && (
-                    <Motion.span
-                      initial={{ width: 0, opacity: 0 }}
-                      animate={{ width: "auto", opacity: 1 }}
-                      exit={{ width: 0, opacity: 0 }}
-                      transition={{ duration: 0.2 }}
-                      className="text-[10px] sm:text-xs overflow-hidden whitespace-nowrap text-[#8B5CF6] flex-shrink-0 hidden sm:inline"
-                    >
-                      Think
-                    </Motion.span>
-                  )}
-                </AnimatePresence>
+                <Brain className="w-4 h-4" />
+                {showThink && <span className="text-xs hidden sm:inline whitespace-nowrap">Deep thinking</span>}
               </button>
 
               <CustomDivider />

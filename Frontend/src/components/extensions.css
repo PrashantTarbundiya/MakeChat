@@ -1,0 +1,337 @@
+.ext-shell {
+  --line: rgb(255 255 255 / 9%);
+  --accent: #54dfae;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --rise: 14px;
+  width: min(856px, 96vw);
+  height: min(736px, 92dvh);
+  max-height: 92dvh;
+  margin: auto;
+  padding: 0;
+  color: #f5f5f7;
+  background: #0d0e11;
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  box-shadow: 0 20px 60px #0008;
+  font-size: 14px;
+  color-scheme: dark;
+  overflow: hidden;
+}
+.ext-shell[open] {
+  display: flex;
+  flex-direction: column;
+}
+.ext-shell::backdrop {
+  background: #000a;
+  backdrop-filter: blur(6px);
+}
+.ext-shell :is(header, footer, nav) {
+  padding: 16px 24px;
+  flex-shrink: 0;
+}
+.ext-shell footer {
+  border-top: 1px solid var(--line);
+}
+.ext-shell header h2 {
+  font-size: 20px;
+  letter-spacing: -0.015em;
+}
+.ext-brand {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  margin-right: 4px;
+  background: #10b98118;
+  border: 1px solid #10b98133;
+  border-radius: 12px;
+  color: var(--accent);
+}
+.ext-shell button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: #222429;
+  color: #eee;
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  white-space: nowrap;
+  width: fit-content;
+}
+.ext-shell header button {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  background: transparent;
+  color: #b4b8c2;
+}
+.ext-shell button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.ext-shell button.primary {
+  background: #059669;
+  color: white;
+  font-weight: 500;
+}
+.ext-shell nav {
+  display: flex;
+  gap: 24px;
+  padding-block: 0;
+  border-bottom: 1px solid var(--line);
+}
+.ext-shell nav button {
+  position: relative;
+  color: #a1a5ae;
+  background: none;
+  padding: 12px 0 14px;
+  gap: 8px;
+  font-weight: 500;
+  font-size: 14px;
+}
+.ext-shell nav button[aria-pressed='true'] {
+  color: var(--accent);
+}
+.ext-indicator {
+  position: absolute;
+  bottom: -1px;
+  left: 0;
+  right: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.ext-shell nav + nav {
+  background: #121418;
+}
+.ext-shell nav + nav button {
+  font-size: 13px;
+  padding-block: 12px;
+}
+.ext-shell p {
+  color: #afb3bf;
+  line-height: 1.55;
+}
+.ext-shell .ext-error,
+.ext-shell [role='alert'] {
+  color: #ffaba4;
+  padding: 12px 24px;
+}
+.ext-shell .ext-warning {
+  color: #f6cd88;
+}
+.ext-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ext-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(288px, 100%), 1fr));
+  gap: 12px;
+}
+.ext-body {
+  flex: 1;
+  min-height: 0;
+  padding: 24px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.ext-body > * {
+  flex-shrink: 0;
+}
+.ext-body article,
+.ext-body details {
+  background: #16171b;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 16px;
+  overflow-wrap: anywhere;
+}
+.ext-body article > * + *,
+.ext-body details > * + * {
+  margin-top: 12px;
+}
+.ext-body summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+.ext-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: #c7cbd5;
+  font-size: 13px;
+  min-width: 0;
+}
+.ext-field::first-letter {
+  text-transform: uppercase;
+}
+.ext-field input,
+.ext-field select,
+.ext-field textarea,
+.ext-body pre {
+  padding: 10px 12px;
+  width: 100%;
+  color: white;
+  background: #0a0b0e;
+  border: 1px solid #333640;
+  border-radius: 10px;
+  font-size: 14px;
+}
+.ext-field textarea,
+.ext-body pre {
+  font:
+    13px/1.55 ui-monospace,
+    monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 352px;
+  overflow: auto;
+}
+.ext-shell :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.ext-shell input {
+  accent-color: var(--accent);
+}
+.ext-shell :is(button, summary) {
+  touch-action: manipulation;
+}
+@media (hover: hover) and (pointer: fine) {
+  .ext-shell button:enabled:hover {
+    background-color: #303238;
+    color: white;
+  }
+  .ext-shell nav button:enabled:hover {
+    background: none;
+    color: white;
+  }
+  .ext-shell nav button[aria-pressed='true']:hover {
+    color: var(--accent);
+  }
+  .ext-shell button.primary:enabled:hover {
+    background: #047857;
+  }
+  .ext-body :is(article, details):hover {
+    border-color: #ffffff29;
+  }
+  .ext-body summary:hover {
+    color: var(--accent);
+  }
+}
+@media (max-width: 600px) {
+  .ext-shell {
+    width: 100%;
+    max-width: 100%;
+    height: 94dvh;
+    max-height: 96dvh;
+    --rise: 36px;
+    margin: auto 0 0;
+    border-radius: 20px 20px 0 0;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .ext-shell :is(header, footer, .ext-body) {
+    padding: 12px 16px;
+  }
+  .ext-shell header h2 {
+    font-size: 16px;
+  }
+  .ext-brand {
+    width: 32px;
+    height: 32px;
+  }
+  .ext-shell nav {
+    justify-content: space-between;
+    gap: 8px;
+    padding-inline: 16px;
+  }
+  .ext-shell nav button {
+    font-size: 13px;
+  }
+  .ext-shell nav svg {
+    display: none;
+  }
+  .ext-shell button {
+    min-height: 40px;
+  }
+  .ext-field :is(input, select, textarea) {
+    font-size: 16px;
+  }
+}
+@media (max-width: 360px) {
+  .ext-brand {
+    display: none;
+  }
+}
+@keyframes ext-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--rise)) scale(0.985);
+  }
+}
+@keyframes ext-out {
+  to {
+    opacity: 0;
+    transform: translateY(8px) scale(0.99);
+  }
+}
+@keyframes ext-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes ext-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ext-shell[open] {
+    animation: ext-in 260ms var(--ease);
+  }
+  .ext-shell[open]::backdrop {
+    animation: ext-fade 180ms ease-out;
+  }
+  .ext-shell[data-closing='true'] {
+    animation: ext-out 145ms ease-in forwards;
+    pointer-events: none;
+  }
+  .ext-shell[data-closing='true']::backdrop {
+    animation: ext-fade 145ms ease-in reverse forwards;
+  }
+  .ext-shell :is(button, summary, input, select, textarea, article, details) {
+    transition:
+      color 160ms ease,
+      background-color 160ms ease,
+      border-color 160ms ease,
+      opacity 160ms ease,
+      transform 180ms var(--ease);
+  }
+  .ext-shell button:enabled:active {
+    transform: scale(0.97);
+  }
+  .ext-shell nav button:active {
+    transform: none;
+  }
+  .ext-body,
+  .ext-shell nav + nav {
+    animation: ext-reveal 200ms var(--ease);
+  }
+  .app-spinner {
+    animation: ext-spin 0.9s linear infinite;
+  }
+}
+@keyframes ext-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}

@@ -1,10 +1,10 @@
-import { RefreshCw, Pencil, Copy, Check } from 'lucide-react';
+import { RefreshCw, Pencil, Copy, Check, GitBranch, PanelsTopLeft } from 'lucide-react';
 
 export const MessageActions = ({ 
   role, 
   isLast, 
   isLoading, 
-  onRegenerate, 
+  onRegenerate, onBranch, onArtifact,
   onEdit, 
   onCopy, 
   isCopied,
@@ -28,7 +28,9 @@ export const MessageActions = ({
 
   if (role === 'assistant' && !isLoading) {
     return (
-      <div className="flex gap-2 mt-2 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+      <div className="flex flex-wrap gap-1 mt-2 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+        {onBranch && <button className="p-2 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10 transition-colors" onClick={onBranch} title="Branch from here" aria-label="Branch from here"><GitBranch size={16}/></button>}
+        {onArtifact && <button className="p-2 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10 transition-colors" onClick={onArtifact} title="Open as artifact" aria-label="Open as artifact"><PanelsTopLeft size={16}/></button>}
         {versions && versions.length > 1 && (
           <div className="flex items-center gap-1 px-2 sm:px-3 py-1 bg-white/20 text-white rounded-lg text-xs sm:text-sm">
             <button

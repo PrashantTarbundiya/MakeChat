@@ -1,12 +1,13 @@
 import express from 'express';
-import jwt from 'jsonwebtoken';
+import { signSession } from '../middleware/auth.js';
+import { OAuth2Client } from 'google-auth-library';
 import User from '../models/User.js';
 import OTP from '../models/OTP.js';
 import RateLimit from '../models/RateLimit.js';
 import rateLimit from 'express-rate-limit';
 
 const router = express.Router();
-const JWT_SECRET = process.env.JWT_SECRET || 'your-secret-key';
+const google = new OAuth2Client();
 
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
@@ -293,7 +294,7 @@ router.post('/signup', signupLimiter, async (req, res) => {
       console.error('Failed to send welcome email:', emailError);
     }
 
-    const token = jwt.sign({ userId: user._id }, JWT_SECRET, { expiresIn: '30d' });
+    const token = signSession(user._id);
     res.json({ token, user: { id: user._id, email, name, avatar: user.avatar } });
   } catch (error) {
     console.error('Signup error:', error);
@@ -322,7 +323,7 @@ router.post('/login', loginLimiter, async (req, res) => {
       return res.status(401).json({ error: 'Invalid credentials' });
     }
 
-    const token = jwt.sign({ userId: user._id }, JWT_SECRET, { expiresIn: '30d' });
+    const token = signSession(user._id);
     res.json({ token, user: { id: user._id, email: user.email, name: user.name, avatar: user.avatar } });
   } catch (error) {
     console.error('Login error:', error);
@@ -330,14 +331,67 @@ router.post('/login', loginLimiter, async (req, res) => {
   }
 });
 
-router.post('/google', async (req, res) => {
+router.post('/google', loginLimiter, async (req, res) => {
   try {
     if (!User.db || User.db.readyState !== 1) {
       return res.status(503).json({ error: 'Database not available. Please install MongoDB.' });
     }
-    const { email, name, avatar, googleId } = req.body;
-    
-    let user = await User.findOne({ $or: [{ email }, { googleId }] });
+    const { code, codeVerifier } = req.body || {};
+    let credential = req.body?.credential;
+    const clientId = process.env.GOOGLE_CLIENT_ID;
+    if (!clientId) return res.status(503).json({ error: 'Google sign-in is unavailable.' });
+
+    // Existing clients can still present an ID token. Popup codes are single-use
+    // and require a trusted browser origin and the GIS anti-CSRF header.
+    if (code !== undefined) {
+      const origin = req.get('Origin');
+      const origins = new Set([
+        'https://make-chat.vercel.app',
+        ...(process.env.NODE_ENV === 'production' ? [] : ['http://localhost:5173']),
+        ...(process.env.FRONTEND_URL || '').split(',').map(url => url.trim().replace(/\/+$/, '')).filter(Boolean),
+      ]);
+      if (!origins.has(origin) || req.get('X-Requested-With') !== 'XmlHttpRequest')
+        return res.status(403).json({ error: 'Open MakeChat at its configured address to sign in.' });
+      if (typeof code !== 'string' || !code || code.length > 4096 || credential !== undefined)
+        return res.status(400).json({ error: 'Invalid Google sign-in request.' });
+      if (!process.env.GOOGLE_CLIENT_SECRET)
+        return res.status(503).json({ error: 'Google sign-in is not configured on the server.' });
+      const redirect = codeVerifier !== undefined;
+      if (redirect && (typeof codeVerifier !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(codeVerifier)))
+        return res.status(400).json({ error: 'Invalid sign-in verifier.' });
+      try {
+        const client = new OAuth2Client({
+          clientId,
+          clientSecret: process.env.GOOGLE_CLIENT_SECRET,
+          redirectUri: redirect ? origin + '/auth/google/callback' : origin,
+        });
+        const { tokens } = await client.getToken(redirect ? { code, codeVerifier } : code);
+        credential = tokens.id_token;
+      } catch (err) {
+        const reason = err.response?.data?.error;
+        if (reason === 'invalid_grant')
+          return res.status(401).json({ error: 'Google sign-in expired. Please try again.' });
+        return res.status(503).json({ error: 'Google sign-in is unavailable. Please try again later.' });
+      }
+    }
+    if (typeof credential !== 'string' || !credential || credential.length > 16000)
+      return res.status(400).json({ error: 'A Google credential is required.' });
+    let profile;
+    try {
+      const ticket = await google.verifyIdToken({ idToken: credential, audience: process.env.GOOGLE_CLIENT_ID });
+      profile = ticket.getPayload();
+    } catch {
+      return res.status(401).json({ error: 'Google sign-in could not be verified. Please retry.' });
+    }
+    if (!profile?.sub || !profile.email || !profile.email_verified)
+      return res.status(401).json({ error: 'A verified Google account is required.' });
+    const { email, name = email, picture: avatar, sub: googleId } = profile;
+    let user = await User.findOne({ googleId });
+    if (!user) {
+      user = await User.findOne({ email });
+      if (user && (user.googleId || (!profile.hd && !email.toLowerCase().endsWith('@gmail.com'))))
+        return res.status(409).json({ error: 'Please sign in with the original method for this email.' });
+    }
     let isNewUser = false;
     if (!user) {
       user = new User({ email, name, avatar, googleId });
@@ -409,7 +463,7 @@ router.post('/google', async (req, res) => {
       }
     }
 
-    const token = jwt.sign({ userId: user._id }, JWT_SECRET, { expiresIn: '30d' });
+    const token = signSession(user._id);
     res.json({ token, user: { id: user._id, email: user.email, name: user.name, avatar: user.avatar } });
   } catch (error) {
     console.error('Google auth error:', error);

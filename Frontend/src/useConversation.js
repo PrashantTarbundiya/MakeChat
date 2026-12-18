@@ -1,14 +1,19 @@
+import { connection } from './utils/apiFetch';
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { createGeneration, finishReply, promptFor } from './utils/generation';
 import { forkChat, loadChat, makeUserMessage, saveChat, streamChat } from './utils/chatRequests';
 import { createSaveQueue } from './utils/saveQueue';
 
-export function useConversation(user, isShared) {
+export function useConversation(user, isShared, extensions, options) {
   const { chatId, token } = useParams();
   const navigate = useNavigate();
-  const key = isShared ? `shared/${token}` : chatId || '';
+  const [params]=useSearchParams();
+  const temporary=!isShared && !chatId && params.get('temporary')==='1';
+  const draftProject=!chatId && !isShared ? params.get('project') : null;
+  const draft=temporary || !!draftProject;
+  const key = temporary ? 'temporary' : draftProject ? 'project/'+draftProject : isShared ? `shared/${token}` : chatId || '';
   const [view, setView] = useState({ key: '', messages: [] });
   const [active, setActive] = useState(new Map());
   const runs = useRef(new Map());
@@ -27,8 +32,9 @@ export function useConversation(user, isShared) {
       const run = jobs.get(key);
       run?.resume();
       const local = run?.messages ?? writes.get(key);
-      const messages = local ?? (key ? (await loadChat(key, signal)).messages : []);
-      if (!signal.aborted) setView({ key, messages });
+      const record=!local && key && !draft ? await loadChat(key,signal) : null;
+      const messages=local ?? record?.messages ?? [];
+      if (!signal.aborted) setView(old=>({key,messages,projectId:record?.projectId||draftProject||run?.projectId||(old.key===key?old.projectId:null)}));
     };
     open().catch(() => {
       if (signal.aborted) return;
@@ -38,15 +44,15 @@ export function useConversation(user, isShared) {
     return () => {
       controller.abort();
       // Drafts have no persistent identity that could be resumed in the sidebar.
-      if (!key || isShared) jobs.get(key)?.controller.abort();
+      if (!key || draft || isShared) jobs.get(key)?.controller.abort();
     };
-  }, [key, isShared, navigate, writes]);
+  }, [key, isShared, navigate, writes,draft,draftProject]);
 
   useEffect(() => {
     const jobs = runs.current;
     function checkpoint() {
       for (const [id, run] of jobs) {
-        if (!id || id.startsWith('shared/') || run.phase !== 'streaming' || writes.get(id)) continue;
+        if (!id || id==='temporary' || id.startsWith('project/') || id.startsWith('shared/') || run.phase !== 'streaming' || writes.get(id)) continue;
         const { content, thinking } = run.partial();
         const messages = content || thinking ? [...run.messages, {
           role: 'assistant', content: content + ' [Incomplete]', thinking, model: run.model, mode: run.mode
@@ -67,10 +73,10 @@ export function useConversation(user, isShared) {
   const run = active.get(key);
 
   function update(id, next) {
-    setView(previous => previous.key === id ? { key: id, messages: next } : previous);
+    setView(previous => previous.key === id ? { ...previous,key: id, messages: next } : previous);
   }
 
-  async function send(text, files, model, { editIndex, previous } = {}) {
+  async function send(text, files, model, { editIndex, previous, decision } = {}) {
     if (!user || user.id === 'guest' || !localStorage.getItem('token')) {
       window.location.href = '/login';
       return;
@@ -78,7 +84,8 @@ export function useConversation(user, isShared) {
     const jobs = runs.current;
     if (opening || jobs.has(key)) return;
     const prompt = promptFor(text, previous?.mode);
-    const job = createGeneration(model, prompt.mode, messages);
+    const job = createGeneration(model, prompt.mode, messages, prompt.content);
+    job.projectId=view.projectId;
     const { signal } = job.controller;
     let id = key;
     jobs.set(id, job);
@@ -86,18 +93,22 @@ export function useConversation(user, isShared) {
 
     let outcome = 'completed';
     try {
-      const userMessage = previous ? null : await makeUserMessage(prompt, files[0], signal);
+      await connection.wait(signal);
+      const userMessage = previous ? null : await makeUserMessage(prompt, temporary ? null : files[0], signal);
       signal.throwIfAborted();
       const next = previous ? messages.slice(0, -1)
         : [...messages.slice(0, editIndex ?? messages.length), userMessage];
-      if (!id || isShared) {
-        const chat = isShared ? await forkChat(token, signal) : await saveChat(null, next, signal);
+      if (!id || draftProject || isShared) {
+        const pins = extensions && { ...extensions, values: undefined };
+        const chat = isShared
+          ? await forkChat(token, signal, pins)
+          : await saveChat(null, next, signal, false, { projectId: draftProject, extensions: pins });
         signal.throwIfAborted();
         jobs.delete(id);
         id = chat._id;
         jobs.set(id, job);
         setActive(new Map(jobs));
-        setView({ key: id, messages: next });
+        setView({ key: id, messages: next,projectId:draftProject });
         navigate(`/chat/${id}`, { replace: true });
         refresh();
       } else {
@@ -105,23 +116,33 @@ export function useConversation(user, isShared) {
       }
       job.messages = next;
       job.transition('streaming');
-      await streamChat(job, id, user.id, prompt.message, files);
+      await streamChat(job, id, prompt.message, files, {...options,temporary,extensions:temporary?null:extensions,decision});
     } catch (error) {
       outcome = signal.aborted ? 'stopped' : 'failed';
       if (!signal.aborted) toast.error(error.message || 'Could not generate a response.');
+      if (job.phase === 'preparing' && currentKey.current === key && !signal.aborted) return false;
     } finally {
       const started = job.phase === 'streaming';
-      const reply = finishReply(job, outcome, previous);
+      const reply = finishReply(job, outcome, decision && outcome==='completed' ? undefined : previous);
+      if (decision && reply && reply !== previous) {
+        reply.toolCalls = [...previous.toolCalls.filter(c=>c.status!=='pending'), ...(reply.toolCalls || [])];
+      }
       if (jobs.get(id) === job) {
         if (started) {
           const next = reply ? [...job.messages, reply] : job.messages;
           update(id, next);
-          if (!previous || reply !== previous) writes.save(id, next);
+          if (!temporary && (!previous || reply !== previous)) writes.save(id, next);
         }
         jobs.delete(id);
         setActive(new Map(jobs));
       }
     }
+  }
+
+  function decide(approvalId, decision) {
+    const previous = messages.at(-1);
+    if (!chatId || !previous?.toolCalls?.some(c=>c.status==='pending' && c.approvalId===approvalId)) return;
+    send(messages.at(-2)?.content || '',[],previous.model,{ previous, decision:{ approvalId,decision } });
   }
 
   function selectVersion(index, version) {
@@ -142,6 +163,6 @@ export function useConversation(user, isShared) {
     if (id === currentKey.current) navigate('/chat', { replace: true });
   }
 
-  return { messages, run, opening, send, selectVersion, revision, active, discard,
+  return { temporary,projectId:opening?null:view.projectId,messages, run, opening, send, selectVersion, revision, active, discard, decide,
     stop: () => run?.controller.abort() };
 }

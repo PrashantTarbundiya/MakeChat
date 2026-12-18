@@ -1,0 +1,86 @@
+.ext-entry {
+  color: #d1d5db;
+}
+.ext-controls button,
+.ext-entry,
+.ext-approval button {
+  touch-action: manipulation;
+}
+.ext-controls button[aria-expanded='true'] {
+  background: #10b98122;
+  color: #6ee7b7;
+}
+.ext-controls :is(button, input):focus-visible,
+.ext-entry:focus-visible,
+.ext-approval button:focus-visible {
+  outline: 2px solid #6ee7b7;
+  outline-offset: 2px;
+}
+.ext-approval button {
+  background: #ffffff12;
+}
+.ext-approval button:first-child {
+  color: #061810;
+  background: #6ee7b7;
+}
+.ext-controls .ext-popover {
+  background: #15161a;
+  transform-origin: bottom left;
+}
+.ext-popover label {
+  border-radius: 8px;
+  cursor: pointer;
+}
+.ext-popover input {
+  accent-color: #34d399;
+}
+@media (hover: hover) and (pointer: fine) {
+  .ext-entry:hover,
+  .ext-controls > button:hover {
+    color: #6ee7b7;
+    background: #ffffff12;
+  }
+  .ext-entry:hover svg {
+    color: #34d399;
+  }
+  .ext-approval button:enabled:hover {
+    background: #ffffff20;
+  }
+  .ext-approval button:first-child:enabled:hover {
+    background: #a7f3d0;
+  }
+}
+@keyframes ext-menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.99);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ext-controls :is(button, label),
+  .ext-entry,
+  .ext-approval button {
+    transition:
+      background-color 160ms ease,
+      color 160ms ease,
+      transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .ext-entry svg {
+    transition: color 160ms ease;
+  }
+  .ext-controls > button:active,
+  .ext-entry:active,
+  .ext-approval button:enabled:active {
+    transform: scale(0.98);
+  }
+  .ext-popover,
+  .ext-approval {
+    animation: ext-menu-in 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+@media (pointer: coarse) {
+  .ext-controls > button,
+  .ext-approval button {
+    min-height: 36px;
+  }
+}

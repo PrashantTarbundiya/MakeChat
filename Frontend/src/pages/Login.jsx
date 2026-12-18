@@ -1,131 +1,69 @@
 import { useState } from 'react';
-import toast from 'react-hot-toast';
-import { GoogleLogin } from '@react-oauth/google';
-import { jwtDecode } from 'jwt-decode';
+import { Link } from 'react-router-dom';
+import { AuthPanel, Field, GoogleSignIn } from '../components/AuthPanel';
+import { saveSession } from '../utils/session';
 
-export const Login = ({ onLogin }) => {
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+export function Login({ onLogin }) {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  async function handleSubmit(event) {
+    event.preventDefault();
+    if (pending) return;
+    const fields = new FormData(event.currentTarget);
+    setPending(true);
+    setError('');
     try {
-      const response = await fetch(`${import.meta.env.VITE_API_URL}/api/auth/login`, {
+      const response = await fetch(import.meta.env.VITE_API_URL + '/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password })
+        body: JSON.stringify({ email: fields.get('email').trim(), password: fields.get('password') }),
       });
-      
       const data = await response.json();
-      if (response.ok) {
-        localStorage.setItem('token', data.token);
-        localStorage.setItem('user', JSON.stringify(data.user));
-        toast.remove();
-        toast.success('Login successful!');
-        onLogin(data.user);
-      } else {
-        toast.remove();
-        toast.error(data.error);
+      if (!response.ok) {
+        setError(
+          response.status === 401
+            ? 'Check your email and password.'
+            : response.status === 429
+              ? 'Too many attempts. Please try again later.'
+              : 'Sign-in is temporarily unavailable.',
+        );
+        return;
       }
-    } catch (err) {
-      toast.remove();
-      toast.error('Login failed');
+      saveSession(data);
+      onLogin(data.user);
+    } catch {
+      setError('Could not finish signing in. Check your connection and try again.');
+    } finally {
+      setPending(false);
     }
-  };
-
+  }
   return (
-    <div className="flex items-center justify-center min-h-screen bg-black px-4">
-      <div className="bg-[#1F2023] p-4 sm:p-8 rounded-2xl shadow-2xl w-full max-w-md border border-gray-700">
-        <div className="flex items-center justify-center gap-3 mb-6">
-          <img src="https://res.cloudinary.com/durcxd0dn/image/upload/v1736683562/cropped_circle_image_no7c6p.png" alt="MakeChat" className="w-10 h-10" />
-          <span className="text-2xl font-bold text-white">MakeChat</span>
-        </div>
-        <h2 className="text-3xl font-bold mb-6 text-center text-white">Welcome Back</h2>
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <input
-            type="email"
-            placeholder="Email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            className="w-full px-4 py-3 bg-[#2A2A2A] border border-gray-600 rounded-lg text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-            required
-          />
-          <input
-            type="password"
-            placeholder="Password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            className="w-full px-4 py-3 bg-[#2A2A2A] border border-gray-600 rounded-lg text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-            required
-          />
-          <div className="flex justify-end">
-            <button
-              type="button"
-              onClick={() => window.location.href = '/forgot-password'}
-              className="text-sm text-blue-400 hover:text-blue-300 font-medium transition-colors"
-            >
-              Forgot Password?
-            </button>
-          </div>
-          <button type="submit" className="w-full bg-blue-600 text-white py-3 rounded-lg hover:bg-blue-700 transition-colors font-medium">
-            Login
-          </button>
-        </form>
-        <div className="mt-6">
-          <div className="relative">
-            <div className="absolute inset-0 flex items-center">
-              <div className="w-full border-t border-gray-600"></div>
-            </div>
-            <div className="relative flex justify-center text-sm">
-              <span className="px-2 bg-[#1F2023] text-gray-400">Or continue with</span>
-            </div>
-          </div>
-          <div className="mt-4">
-            <div className="w-full flex justify-center overflow-hidden">
-            <GoogleLogin
-              width="100%"
-              size="large"
-              onSuccess={async (credentialResponse) => {
-                try {
-                  const decoded = jwtDecode(credentialResponse.credential);
-                  const response = await fetch(`${import.meta.env.VITE_API_URL}/api/auth/google`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                      email: decoded.email,
-                      name: decoded.name,
-                      avatar: decoded.picture,
-                      googleId: decoded.sub
-                    })
-                  });
-                  const data = await response.json();
-                  if (response.ok) {
-                    localStorage.setItem('token', data.token);
-                    localStorage.setItem('user', JSON.stringify(data.user));
-                    toast.remove();
-                    toast.success('Login successful!');
-                    onLogin(data.user);
-                  }
-                } catch (err) {
-                  toast.remove();
-                  toast.error('Google login failed');
-                }
-              }}
-              onError={() => {
-                toast.remove();
-                toast.error('Google login failed');
-              }}
-            />
-            </div>
-          </div>
-        </div>
-        <p className="mt-6 text-center text-sm text-gray-400">
-          Don't have an account?{' '}
-          <button onClick={() => window.location.href = '/signup'} className="text-blue-400 hover:text-blue-300 font-medium">
-            Sign up
-          </button>
-        </p>
-      </div>
-    </div>
+    <AuthPanel
+      title="Welcome back"
+      footer={
+        <>
+          New to MakeChat? <Link to="/signup">Create an account</Link>
+        </>
+      }
+    >
+      <form onSubmit={handleSubmit} aria-busy={pending}>
+        <Field label="Email" name="email" type="email" autoComplete="email" placeholder="you@example.com" />
+        <Field
+          label="Password"
+          name="password"
+          type="password"
+          autoComplete="current-password"
+          placeholder="Enter your password"
+        />
+        <Link className="auth-forgot" to="/forgot-password">
+          Forgot password?
+        </Link>
+        {error && <p role="alert">{error}</p>}
+        <button type="submit" disabled={pending}>
+          {pending ? 'Signing in…' : 'Log in'}
+        </button>
+      </form>
+      <GoogleSignIn onLogin={onLogin} disabled={pending} />
+    </AuthPanel>
   );
-};
+}

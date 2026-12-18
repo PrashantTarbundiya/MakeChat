@@ -1,5 +1,5 @@
 import React from 'react';
-import { motion } from 'framer-motion';
+import { motion as Motion } from 'framer-motion';
 
 // In a real implementation, you would use actual SVG logos.
 // For now, we use text with styling to represent the brands.
@@ -24,7 +24,7 @@ export const LogoTicker = () => {
       </div>
       
       <div className="flex relative overflow-hidden before:absolute before:left-0 before:top-0 before:z-10 before:h-full before:w-[100px] before:bg-gradient-to-r before:from-black before:to-transparent after:absolute after:right-0 after:top-0 after:z-10 after:h-full after:w-[100px] after:bg-gradient-to-l after:from-black after:to-transparent">
-        <motion.div
+        <Motion.div
            className="flex gap-16 items-center pr-16"
            animate={{
              x: [0, -1035], // Adjust calculation if needed
@@ -47,7 +47,7 @@ export const LogoTicker = () => {
                </span>
             </div>
           ))}
-        </motion.div>
+        </Motion.div>
       </div>
     </section>
   );

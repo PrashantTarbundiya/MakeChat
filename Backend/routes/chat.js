@@ -1,3 +1,5 @@
+import { chatPreferences } from '../services/chatPreferences.js';
+import {projectFor} from '../models/workspace.js';
 import express from 'express';
 import crypto from 'crypto';
 import { historyPage, historyResult, historyOrder } from '../utils/chatHistory.js';
@@ -6,6 +8,16 @@ import { authenticate } from '../middleware/auth.js';
 import { deleteFromCloudinary } from '../utils/uploadToCloudinary.js';
 
 const router = express.Router();
+
+// Persist only this user's pins when creating a conversation. Never inherit tool grants or variable values.
+function initialPreferences(req, res, next) {
+  try {
+    if (req.body?.extensions !== undefined) res.locals.pins = chatPreferences(req.body.extensions);
+    next();
+  } catch {
+    res.status(400).json({ error: 'Invalid chat preferences' });
+  }
+}
 
 router.get('/history', authenticate, async (req, res) => {
   try {
@@ -33,10 +45,11 @@ router.get('/:chatId', authenticate, async (req, res) => {
   }
 });
 
-router.post('/save', authenticate, async (req, res) => {
+router.post('/save', authenticate, initialPreferences, async (req, res) => {
   try {
     const { chatId, messages, title, uploadedFile } = req.body;
     
+    if (chatId && (typeof chatId !== 'string' || !/^[a-f0-9]{24}$/.test(chatId))) return res.sendStatus(400);
     if (chatId) {
       const updateData = { $set: { messages, updatedAt: new Date() } };
       if (title !== undefined) updateData.$set.title = title;
@@ -54,7 +67,12 @@ router.post('/save', authenticate, async (req, res) => {
       return res.json(chat);
     }
     
+    const { projectId, parentId } = req.body;
+    if (projectId && (!/^[a-f0-9]{24}$/.test(projectId) || typeof projectId!=='string' || !await projectFor(projectId,req.userId))) return res.sendStatus(404);
+    if (parentId && (typeof parentId!=='string' || !/^[a-f0-9]{24}$/.test(parentId) || !await Chat.exists({_id:parentId,userId:req.userId}))) return res.sendStatus(404);
     const chat = new Chat({
+      ...res.locals.pins,
+      projectId:projectId||null,parentId:parentId||undefined,
       userId: req.userId,
       messages,
       title: title || messages[0]?.content.slice(0, 50) || 'New Chat',
@@ -102,7 +120,7 @@ router.post('/:chatId/share', authenticate, async (req, res) => {
 
 router.get('/shared/:shareToken', async (req, res) => {
   try {
-    const chat = await Chat.findOne({ shareToken: req.params.shareToken }).select('-userId').lean();
+    const chat = await Chat.findOne({ shareToken: req.params.shareToken }).select('title messages.role messages.content messages.mode messages.model messages.thinking messages.versions messages.currentVersion messages.timestamp createdAt updatedAt').lean();
     if (!chat) return res.status(404).json({ error: 'Chat not found' });
     res.json(chat);
   } catch (error) {
@@ -110,15 +128,17 @@ router.get('/shared/:shareToken', async (req, res) => {
   }
 });
 
-router.post('/shared/:shareToken/fork', authenticate, async (req, res) => {
+router.post('/shared/:shareToken/fork', authenticate, initialPreferences, async (req, res) => {
   try {
     const originalChat = await Chat.findOne({ shareToken: req.params.shareToken });
     if (!originalChat) return res.status(404).json({ error: 'Chat not found' });
     
     const newChat = new Chat({
+      ...res.locals.pins,
       userId: req.userId,
       title: originalChat.title + ' (Copy)',
-      messages: originalChat.messages,
+      messages: originalChat.messages.map(({ role,content,mode,thinking,versions,currentVersion,model,timestamp }) =>
+        ({ role,content,mode,thinking,versions,currentVersion,model,timestamp })),
       uploadedFiles: originalChat.uploadedFiles
     });
     await newChat.save();

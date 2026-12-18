@@ -1,18 +1,21 @@
-import dotenv from 'dotenv';
-dotenv.config();
+import 'dotenv/config';
+import {startJobs} from './services/jobs.js';
+import workspace from './routes/workspace.js';
 
 import express from 'express';
 import cors from 'cors';
 import mongoose from 'mongoose';
 import { connectDB } from './config/db.js';
-import aiRoutes from './routes/ai.js';
+import extensions from './routes/extensions.js';
+import hostedMcp from './routes/hostedMcp.js';
+import rateLimit from 'express-rate-limit';
 import authRoutes from './routes/auth.js';
 import chatRoutes from './routes/chat.js';
 import memoryRoutes from './routes/memory.js';
 import uploadRoutes from './routes/upload.js';
 import usageRoutes from './routes/usage.js';
 
-connectDB();
+connectDB().then(startJobs);
 
 const app = express();
 app.set('trust proxy', 1);
@@ -49,6 +52,7 @@ const corsOptions = {
     console.warn(`[CORS] Blocked origin: ${origin}`);
     return callback(null, false);
   },
+  exposedHeaders: ['X-MakeChat-Retry'],
   credentials: true,
   methods: ['GET', 'HEAD', 'PUT', 'PATCH', 'POST', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
@@ -66,14 +70,28 @@ app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
 app.get('/health', (req, res) => {
-  res.status(200).json({
-    status: 'ok',
+  res.set('Cache-Control','no-store').status(200).json({
+    status: mongoose.connection.readyState === 1 ? 'ok' : 'connecting',
     dbConnected: mongoose.connection.readyState === 1,
     uptime: Math.floor(process.uptime())
   });
 });
 
-app.use('/api/ai', aiRoutes);
+// Safe to retry even for a new chat because no handler has run.
+app.use(['/api/chat','/api/extensions','/api/workspace'], (req, res, next) => {
+  if (mongoose.connection.readyState === 1) return next();
+  res.set('X-MakeChat-Retry','before-handler').set('Retry-After','2')
+    .status(503).json({error:'Chat storage is connecting. Please retry shortly.'});
+});
+
+const extensionLimit = rateLimit({ windowMs:60000, limit:120, standardHeaders:true, legacyHeaders:false });
+app.use('/api/workspace',extensionLimit,workspace);
+app.use('/api/extensions', extensionLimit, extensions);
+app.use('/api/mcp/hosted', extensionLimit, hostedMcp);
+// Avoid blocking health, history and authentication on document and media SDK imports.
+app.use('/api/ai', (req, res, next) => {
+  import('./routes/ai.js').then(({ default: router }) => router(req, res, next)).catch(next);
+});
 app.use('/api/auth', authRoutes);
 app.use('/api/chat', chatRoutes);
 app.use('/api/memory', memoryRoutes);
@@ -102,4 +120,7 @@ process.on('uncaughtException', (err) => {
 
 app.listen(PORT, () => {
   console.log(`Server running on http://localhost:${PORT}`);
+}).on('error', error => {
+  console.error('Could not start MakeChat on port', PORT, error.code);
+  process.exit(1);
 });

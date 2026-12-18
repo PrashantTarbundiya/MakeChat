@@ -1,24 +1,11 @@
 import express from 'express';
-import jwt from 'jsonwebtoken';
+import { authenticate } from '../middleware/auth.js';
 import UsageStats from '../models/UsageStats.js';
 
 const router = express.Router();
 
-// Auth middleware
-const auth = (req, res, next) => {
-  try {
-    const token = req.headers.authorization?.split(' ')[1];
-    if (!token) return res.status(401).json({ error: 'No token provided' });
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    req.userId = decoded.userId;
-    next();
-  } catch (error) {
-    res.status(401).json({ error: 'Invalid token' });
-  }
-};
-
 // GET /api/usage - Get user's usage stats
-router.get('/', auth, async (req, res) => {
+router.get('/', authenticate, async (req, res) => {
   try {
     const usage = await UsageStats.findOne({ userId: req.userId });
     if (!usage) {

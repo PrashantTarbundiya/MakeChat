@@ -1,6 +1,7 @@
+import { expireSession } from '../utils/session';
 import { useState, useEffect } from 'react';
-import { X, LogOut, Trash2, BarChart3, Brain, Settings2, Plus } from 'lucide-react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { X, LogOut, Trash2, BarChart3, Brain, Settings2, Plus, LayoutGrid } from 'lucide-react';
+import { motion as Motion, AnimatePresence } from 'framer-motion';
 
 const MODEL_LABELS = {
   'gpt-oss': { name: 'GPT OSS', emoji: '🤖' },
@@ -19,63 +20,44 @@ const MODEL_LABELS = {
   'flux-tts': { name: 'Audio Gen', emoji: '🎙️' }
 };
 
-export const Settings = ({ user, isOpen, setIsOpen, onLogout }) => {
+async function loadSettings(section, signal) {
+  const token = localStorage.getItem('token');
+  if (!token) return;
+  try {
+    const response = await fetch(`${import.meta.env.VITE_API_URL}/api/${section}`, {
+      signal, headers: { Authorization: `Bearer ${token}` }
+    });
+    if (response.status === 401) { expireSession(token); return; }
+    if (response.ok) return await response.json();
+  } catch (error) {
+    if (!signal?.aborted) console.error('Failed to fetch settings:', error);
+  }
+}
+
+export const Settings = ({ user, isOpen, setIsOpen, onLogout, onExtensions }) => {
   const [memories, setMemories] = useState([]);
   const [newMemory, setNewMemory] = useState('');
   const [usageStats, setUsageStats] = useState(null);
   const [activeTab, setActiveTab] = useState('memory');
   const [showClearConfirm, setShowClearConfirm] = useState(false);
 
-  useEffect(() => {
-    if (isOpen && user?.id && user.id !== 'guest') {
-      fetchSettings();
-      fetchUsageStats();
-    }
-  }, [isOpen, user]);
-
   const fetchSettings = async () => {
-    try {
-      const token = localStorage.getItem('token');
-      if (!token) return;
-
-      const response = await fetch(`${import.meta.env.VITE_API_URL}/api/memory`, {
-        headers: { 'Authorization': `Bearer ${token}` }
-      });
-
-      if (response.status === 401) {
-        localStorage.removeItem('token');
-        localStorage.removeItem('user');
-        localStorage.removeItem('cachedChats');
-        window.location.href = '/login';
-        return;
-      }
-
-      if (response.ok) {
-        const data = await response.json();
-        setMemories(data.memories || []);
-      }
-    } catch (error) {
-      console.error('Failed to fetch settings:', error);
-    }
+    const data = await loadSettings('memory');
+    if (data) setMemories(data.memories || []);
   };
 
-  const fetchUsageStats = async () => {
-    try {
-      const token = localStorage.getItem('token');
-      if (!token) return;
-
-      const response = await fetch(`${import.meta.env.VITE_API_URL}/api/usage`, {
-        headers: { 'Authorization': `Bearer ${token}` }
-      });
-
-      if (response.ok) {
-        const data = await response.json();
-        setUsageStats(data);
-      }
-    } catch (error) {
-      console.error('Failed to fetch usage stats:', error);
-    }
-  };
+  useEffect(() => {
+    if (!isOpen || !user?.id || user.id === 'guest') return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    loadSettings('memory', signal).then(data => {
+      if (data && !signal.aborted) setMemories(data.memories || []);
+    });
+    loadSettings('usage', signal).then(data => {
+      if (data && !signal.aborted) setUsageStats(data);
+    });
+    return () => controller.abort();
+  }, [isOpen, user?.id]);
 
   const addMemory = async () => {
     if (!newMemory.trim()) return;
@@ -92,13 +74,7 @@ export const Settings = ({ user, isOpen, setIsOpen, onLogout }) => {
         body: JSON.stringify({ memory: newMemory })
       });
 
-      if (response.status === 401) {
-        localStorage.removeItem('token');
-        localStorage.removeItem('user');
-        localStorage.removeItem('cachedChats');
-        window.location.href = '/login';
-        return;
-      }
+      if (response.status === 401) { expireSession(token); return; }
 
       if (response.ok) {
         setNewMemory('');
@@ -119,13 +95,7 @@ export const Settings = ({ user, isOpen, setIsOpen, onLogout }) => {
         headers: { 'Authorization': `Bearer ${token}` }
       });
 
-      if (response.status === 401) {
-        localStorage.removeItem('token');
-        localStorage.removeItem('user');
-        localStorage.removeItem('cachedChats');
-        window.location.href = '/login';
-        return;
-      }
+      if (response.status === 401) { expireSession(token); return; }
 
       if (response.ok) {
         fetchSettings();
@@ -145,13 +115,7 @@ export const Settings = ({ user, isOpen, setIsOpen, onLogout }) => {
         headers: { 'Authorization': `Bearer ${token}` }
       });
 
-      if (response.status === 401) {
-        localStorage.removeItem('token');
-        localStorage.removeItem('user');
-        localStorage.removeItem('cachedChats');
-        window.location.href = '/login';
-        return;
-      }
+      if (response.status === 401) { expireSession(token); return; }
 
       if (response.ok) {
         fetchSettings();
@@ -210,14 +174,14 @@ export const Settings = ({ user, isOpen, setIsOpen, onLogout }) => {
       {isOpen && (
         <>
           <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 sm:p-6 overflow-hidden">
-          <motion.div 
+          <Motion.div
             initial={{ opacity: 0 }} 
             animate={{ opacity: 1 }} 
             exit={{ opacity: 0 }}
             className="absolute inset-0 bg-black/70 backdrop-blur-md"
             onClick={() => setIsOpen(false)}
           />
-          <motion.div 
+          <Motion.div
             initial={{ opacity: 0, scale: 0.95, y: 20 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.95, y: 20 }}
@@ -287,8 +251,10 @@ export const Settings = ({ user, isOpen, setIsOpen, onLogout }) => {
                     ))}
                   </div>
 
+                  <button className="ext-entry flex items-center gap-3 w-full rounded-xl bg-[#111215] border border-white/[0.04] px-4 py-3 text-left text-sm font-medium"
+                    onClick={()=>{ setIsOpen(false); onExtensions(); }}><LayoutGrid size={16}/>Apps and extensions</button>
                   {/* Sign Out */}
-                  <motion.button 
+                  <Motion.button
                     whileHover={{ scale: 1.01 }}
                     whileTap={{ scale: 0.99 }}
                     onClick={onLogout} 
@@ -296,14 +262,14 @@ export const Settings = ({ user, isOpen, setIsOpen, onLogout }) => {
                   >
                     <LogOut className="w-4 h-4" />
                     Sign Out
-                  </motion.button>
+                  </Motion.button>
                 </div>
 
                 {/* Right Column â€” Scrollable Content */}
                 <div className="flex-1 overflow-y-auto scrollbar-thin scrollbar-thumb-white/10 scrollbar-track-transparent pr-1">
                   {/* Memory Tab */}
                   {activeTab === 'memory' && (
-                    <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
+                    <Motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
                       <div className="flex items-center gap-4 mb-5">
                         <h4 className="text-xs font-bold tracking-[0.2em] text-gray-400 uppercase">Personalized Memory</h4>
                         <div className="h-px bg-gradient-to-r from-white/[0.08] to-transparent flex-1" />
@@ -321,7 +287,7 @@ export const Settings = ({ user, isOpen, setIsOpen, onLogout }) => {
                           className="flex-1 bg-[#111215] border border-white/[0.06] focus:border-emerald-500/40 px-4 py-3.5 rounded-2xl text-white placeholder-gray-500 outline-none transition-all duration-300 focus:shadow-[0_0_20px_rgba(16,185,129,0.1)] text-sm"
                           onKeyDown={(e) => e.key === 'Enter' && addMemory()}
                         />
-                        <motion.button 
+                        <Motion.button
                           whileHover={{ scale: 1.05 }}
                           whileTap={{ scale: 0.95 }}
                           onClick={addMemory} 
@@ -329,13 +295,13 @@ export const Settings = ({ user, isOpen, setIsOpen, onLogout }) => {
                         >
                           <Plus className="w-4 h-4" />
                           Add
-                        </motion.button>
+                        </Motion.button>
                       </div>
 
                       {/* Memory Items */}
                       <div className="space-y-2.5 mb-5">
                         {memories.map((mem, i) => (
-                          <motion.div 
+                          <Motion.div
                             key={i} 
                             initial={{ opacity: 0, y: 5 }} 
                             animate={{ opacity: 1, y: 0 }} 
@@ -349,7 +315,7 @@ export const Settings = ({ user, isOpen, setIsOpen, onLogout }) => {
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
-                          </motion.div>
+                          </Motion.div>
                         ))}
                         {memories.length === 0 && (
                           <div className="text-center py-8">
@@ -385,12 +351,12 @@ export const Settings = ({ user, isOpen, setIsOpen, onLogout }) => {
                           </div>
                         </div>
                       )}
-                    </motion.div>
+                    </Motion.div>
                   )}
 
                   {/* Usage Tab */}
                   {activeTab === 'usage' && (
-                    <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
+                    <Motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
                       {/* Stats header */}
                       <div className="flex items-center justify-between mb-5">
                         <div className="flex items-center gap-4">
@@ -425,7 +391,7 @@ export const Settings = ({ user, isOpen, setIsOpen, onLogout }) => {
                             const barColor = barColors[Math.min(index, barColors.length - 1)];
                             
                             return (
-                              <motion.div 
+                              <Motion.div
                                 key={modelId} 
                                 initial={{ opacity: 0, x: -10 }}
                                 animate={{ opacity: 1, x: 0 }}
@@ -443,37 +409,37 @@ export const Settings = ({ user, isOpen, setIsOpen, onLogout }) => {
                                   </div>
                                 </div>
                                 <div className="h-1.5 bg-white/[0.03] rounded-full overflow-hidden">
-                                  <motion.div
+                                  <Motion.div
                                     initial={{ width: 0 }}
                                     animate={{ width: `${percentage}%` }}
                                     transition={{ duration: 0.8, delay: Math.min(index * 0.05, 0.5), ease: "easeOut" }}
                                     className={`h-full rounded-full bg-gradient-to-r ${barColor}`}
                                   />
                                 </div>
-                              </motion.div>
+                              </Motion.div>
                             );
                           })}
                         </div>
                       )}
-                    </motion.div>
+                    </Motion.div>
                   )}
                 </div>
             </div>
-          </motion.div>
+          </Motion.div>
         </div>
 
         {/* Clear Memories Confirmation Modal */}
         <AnimatePresence>
           {showClearConfirm && (
             <div className="fixed inset-0 z-[60] flex items-center justify-center px-4">
-              <motion.div 
+              <Motion.div
                 initial={{ opacity: 0 }} 
                 animate={{ opacity: 1 }} 
                 exit={{ opacity: 0 }} 
                 className="absolute inset-0 bg-black/60 backdrop-blur-sm"
                 onClick={() => setShowClearConfirm(false)}
               />
-              <motion.div 
+              <Motion.div
                 initial={{ opacity: 0, scale: 0.95, y: 10 }}
                 animate={{ opacity: 1, scale: 1, y: 0 }}
                 exit={{ opacity: 0, scale: 0.95, y: 10 }}
@@ -505,7 +471,7 @@ export const Settings = ({ user, isOpen, setIsOpen, onLogout }) => {
                     Clear History
                   </button>
                 </div>
-              </motion.div>
+              </Motion.div>
             </div>
           )}
         </AnimatePresence>

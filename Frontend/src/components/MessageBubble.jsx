@@ -1,147 +1,33 @@
+import { ThinkingView } from './ThinkingView';
+import { MediaPreview } from './MediaPreview';
+import { GenerationLoader } from './GenerationLoader';
+import DOMPurify from 'dompurify';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
-import rehypeKatex from 'rehype-katex';
-import 'katex/dist/katex.min.css';
-import katex from 'katex';
-import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism';
-import { Copy, Check, ChevronDown, ChevronRight, X, Maximize2, ZoomIn, ZoomOut, Download, Maximize, Sun, Moon, ArrowUp } from 'lucide-react';
-import { useState, useEffect, useMemo, useCallback, useRef, lazy, Suspense } from 'react';
+import { escapeXml } from '../utils/escapeXml';
+import { Copy, Check, X, Maximize2, ZoomIn, ZoomOut, Download, Maximize, Sun, Moon, ArrowUp } from 'lucide-react';
+import { createContext, useContext, useState, useEffect, useMemo, useCallback, useRef, lazy, Suspense } from 'react';
 import { motion as Motion, AnimatePresence } from 'framer-motion';
-import Papa from 'papaparse';
-import DataTable, { createTheme } from 'react-data-table-component';
-import { MapContainer, TileLayer, Marker, Popup } from 'react-leaflet';
-import 'leaflet/dist/leaflet.css';
-import L from 'leaflet';
+import { parseMap } from '../utils/mapReply.js';
 import { FileDownloadButton } from './FileDownloadButton';
 import { BentoDashboard } from './BentoDashboard';
 
-function deferred(load) {
+function deferred(load, kind) {
   const Component = lazy(load);
   return function DeferredRenderer(props) {
-    return <Suspense fallback={<span role="status">Loading…</span>}><Component {...props} /></Suspense>;
+    return <Suspense fallback={kind==='normal'?null:<GenerationLoader kind={kind} stage="opening" />}><Component {...props} /></Suspense>;
   };
 }
 
-const ChartView = deferred(() => import('./Charts'));
-const ThreeView = deferred(() => import('./ThreeView').then(m => ({ default: m.ThreeView })));
-const ReactPlayer = deferred(() => import('react-player'));
-const SyntaxHighlighter = deferred(() => import('react-syntax-highlighter').then(m => ({ default: m.Prism })));
+const ChartView = deferred(() => import('./Charts'), 'chart');
+const ThreeView = deferred(() => import('./ThreeView').then(m => ({ default: m.ThreeView })), '3d');
+const ReactPlayer = deferred(() => import('react-player'), 'video');
+const SyntaxHighlighter = lazy(() => import('./CodeHighlight'));
+const MathBlock = lazy(() => import('./MathBlock'));
+const CsvDataTable = deferred(() => import('./CsvDataTable'), 'table');
 
-delete L.Icon.Default.prototype._getIconUrl;
-L.Icon.Default.mergeOptions({
-  iconRetinaUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-icon-2x.png',
-  iconUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-icon.png',
-  shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-shadow.png',
-});
-
-createTheme('dark', {
-  text: { primary: '#e5e7eb', secondary: '#9ca3af' },
-  background: { default: '#1a1a1a' },
-  context: { background: '#cb4b16', text: '#FFFFFF' },
-  divider: { default: '#374151' },
-  action: { button: 'rgba(0,0,0,.54)', hover: 'rgba(0,0,0,.08)', disabled: 'rgba(0,0,0,.12)' },
-}, 'dark');
-
-const CsvDataTable = ({ csvString }) => {
-  const { data, columns } = useMemo(() => {
-    let parsedData = [];
-    let parsedColumns = [];
-    try {
-      Papa.parse(csvString, {
-        header: true,
-        skipEmptyLines: true,
-        complete: (result) => {
-          if (result.data && result.data.length > 0) {
-            parsedData = result.data;
-            parsedColumns = Object.keys(result.data[0]).map(key => ({
-              name: key,
-              selector: row => row[key],
-              sortable: true,
-              wrap: true,
-            }));
-          }
-        }
-      });
-    } catch (e) {
-      console.error('CSV parse error', e);
-    }
-    return { data: parsedData, columns: parsedColumns };
-  }, [csvString]);
-
-  // Generate different format contents
-  const csvContent = data.length > 0 ? Papa.unparse(data) : csvString;
-  const jsonContent = data.length > 0 ? JSON.stringify(data, null, 2) : csvString;
-  const xmlContent = data.length > 0 ? convertCsvToXml(data) : csvString;
-
-  if (!data || data.length === 0) return <div className="text-gray-400 text-sm p-4">Parsing CSV data...</div>;
-
-  return (
-    <div className="my-4 border border-gray-600 rounded-xl overflow-hidden">
-      <div className="bg-gray-800 px-4 py-3 flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs font-semibold text-gray-300">📊 Data Grid</span>
-        <div className="flex items-center gap-2">
-          <FileDownloadButton
-            filename="data.csv"
-            type="text/csv"
-            content={csvContent}
-            description="Comma-separated values"
-            size={new Blob([csvContent]).size}
-          />
-          <FileDownloadButton
-            filename="data.json"
-            type="application/json"
-            content={jsonContent}
-            description="JavaScript Object Notation"
-            size={new Blob([jsonContent]).size}
-          />
-          <FileDownloadButton
-            filename="data.xml"
-            type="application/xml"
-            content={xmlContent}
-            description="eXtensible Markup Language"
-            size={new Blob([xmlContent]).size}
-          />
-        </div>
-      </div>
-      <div className="bg-[#1a1a1a]">
-        <DataTable
-          columns={columns}
-          data={data}
-          pagination
-          theme="dark"
-          customStyles={{
-            headRow: { style: { backgroundColor: '#1f2937', color: '#f3f4f6', fontWeight: 'bold', borderBottom: '1px solid #374151' } },
-            cells: { style: { color: '#d1d5db' } },
-            pagination: { style: { backgroundColor: '#1a1a1a', color: '#d1d5db', borderTop: '1px solid #374151' } }
-          }}
-          paginationPerPage={5}
-          paginationRowsPerPageOptions={[5, 10, 20]}
-        />
-      </div>
-    </div>
-  );
-};
-
-// Helper to convert CSV data to XML
-const convertCsvToXml = (data) => {
-  if (!data || data.length === 0) return '<?xml version="1.0"?><root/>';
-  const headers = Object.keys(data[0]);
-  const rows = data.map(row => {
-    const cols = headers.map(h => `<${h}>${escapeXml(String(row[h] || ''))}</${h}>`).join('');
-    return `<row>${cols}</row>`;
-  }).join('');
-  return `<?xml version="1.0" encoding="UTF-8"?><root>${rows}</root>`;
-};
-
-const escapeXml = (str) =>
-  str.replace(/[<>&'"]/g, c => ({
-    '<': '&lt;',
-    '>': '&gt;',
-    '&': '&amp;',
-    "'": '&apos;',
-    '"': '&quot;'
-  }[c]));
+const MapView = deferred(() => import('./MapView'), 'map');
 
 // Convert chart JSON to CSV format
 const convertChartToCSV = (chartData) => {
@@ -186,129 +72,9 @@ const convertChartToXML = (chartData) => {
 };
 
 const MapEmbedRenderer = ({ jsonString }) => {
-  let mapData;
-  try {
-    mapData = JSON.parse(jsonString);
-  } catch {
-    return <div className="text-red-400 text-sm">Failed to parse map data JSON.</div>;
-  }
-
-  if (!mapData) return null;
-  return <LocationMap key={jsonString} mapData={mapData} />;
-};
-
-const LocationMap = ({ mapData }) => {
-  const { lat: aiLat, lng: aiLng, zoom: aiZoom = 13, markers: aiMarkers = [], query } = mapData;
-
-  const [geoData, setGeoData] = useState(null);
-  const [loading, setLoading] = useState(!!query);
-
-  useEffect(() => {
-    if (!query) return;
-    let cancelled = false;
-    const geocode = async () => {
-      try {
-        const res = await fetch(
-          `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}&limit=1`,
-          { headers: { 'Accept-Language': 'en' } }
-        );
-        const results = await res.json();
-        if (!cancelled && results && results.length > 0) {
-          const place = results[0];
-          setGeoData({
-            lat: parseFloat(place.lat),
-            lng: parseFloat(place.lon),
-            displayName: place.display_name,
-          });
-        }
-      } catch (err) {
-        console.error('Geocoding failed, using AI coordinates:', err);
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    };
-    geocode();
-    return () => { cancelled = true; };
-  }, [query]);
-
-  const finalLat = geoData?.lat ?? aiLat ?? 0;
-  const finalLng = geoData?.lng ?? aiLng ?? 0;
-  const zoom = aiZoom;
-  const center = [finalLat, finalLng];
-
-  const markers = geoData
-    ? [{ lat: geoData.lat, lng: geoData.lng, popup: geoData.displayName || query }]
-    : aiMarkers.length > 0
-      ? aiMarkers
-      : (aiLat && aiLng) ? [{ lat: aiLat, lng: aiLng, popup: query || 'Location' }] : [];
-
-  if (loading) {
-    return (
-      <div className="my-4 rounded-xl overflow-hidden border border-gray-600 h-[300px] sm:h-[400px] w-full flex items-center justify-center bg-[#1a1a1a]">
-        <div className="flex flex-col items-center gap-3">
-          <div className="w-8 h-8 border-4 border-gray-600 border-t-blue-500 rounded-full animate-spin"></div>
-          <span className="text-gray-400 text-sm">Finding location...</span>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="my-4 rounded-xl overflow-hidden border border-gray-600 h-[300px] sm:h-[400px] w-full relative z-0">
-      <MapContainer center={center} zoom={zoom} scrollWheelZoom={false} className="h-full w-full z-0">
-        <TileLayer
-          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-        />
-        {markers.map((m, idx) => (
-          <Marker key={idx} position={[m.lat, m.lng]}>
-            {m.popup && <Popup>{m.popup}</Popup>}
-          </Marker>
-        ))}
-      </MapContainer>
-    </div>
-  );
-};
-
-// Math block renderer for ```math and ```latex blocks
-const MathBlock = ({ math, inline = false }) => {
-  const containerRef = useRef(null);
-
-  useEffect(() => {
-    if (containerRef.current) {
-      try {
-        katex.render(math, containerRef.current, {
-          throwOnError: false,
-          displayMode: !inline,
-          output: 'html',
-          trust: true
-        });
-      } catch (err) {
-        console.error('KaTeX rendering error:', err);
-        containerRef.current.textContent = math;
-      }
-    }
-  }, [math, inline]);
-
-  return (
-    <>
-      <style>{`
-        .katex-display {
-          margin: 1.5rem 0 !important;
-          font-size: 1.25em !important;
-          text-align: center !important;
-        }
-        .katex {
-          font-size: 1.1em !important;
-        }
-      `}</style>
-      <div
-        ref={containerRef}
-        className={`my-6 overflow-x-auto py-4 text-xl sm:text-2xl ${!inline ? 'flex justify-center bg-white/5 rounded-xl border border-white/10 shadow-lg' : ''
-          }`}
-      />
-    </>
-  );
+  const data = parseMap(jsonString, true);
+  if (!data) return <div className="text-sm text-zinc-400">This map needs a valid location.</div>;
+  return <MapView key={jsonString} data={data} />;
 };
 
 /* Try to parse potentially-malformed JSON from LLM */
@@ -471,7 +237,7 @@ const MermaidDiagram = ({ chart, onSendMessage }) => {
     const uniqueId = `${idRef.current}-${sequence}`;
     const { default: mermaid } = await import('mermaid');
     if (sequence !== renderCountRef.current) return;
-    mermaid.initialize({ startOnLoad: false, theme: theme === 'dark' ? 'dark' : 'default', securityLevel: 'loose' });
+    mermaid.initialize({ startOnLoad: false, theme: theme === 'dark' ? 'dark' : 'default', securityLevel: 'strict' });
 
     // Create a temporary detached container so mermaid has a real DOM node
     const tempDiv = document.createElement('div');
@@ -629,6 +395,8 @@ const MermaidDiagram = ({ chart, onSendMessage }) => {
     );
   }
 
+  if (!svg) return <GenerationLoader kind="diagram" stage="opening" />;
+
   return (
     <>
       <div className="relative group my-4">
@@ -757,9 +525,135 @@ const MermaidDiagram = ({ chart, onSendMessage }) => {
   );
 };
 
-export const MessageBubble = ({ content, role, onSendMessage }) => {
+// React Markdown treats a new component function as a new element type.
+// Keep the code renderer stable so chat UI updates preserve active 3D viewers.
+const CodeActions = createContext(null);
+
+function MarkdownCode({ node, inline, className, children, ...props }) {
+  const { streaming, onSendMessage, handleCopyCode, copiedCode } = useContext(CodeActions);
+  const match = /language-([\w+#-]+)/.exec(className || '');
+  // Guard: if children is undefined/null, return empty inline code
+  if (children == null || (Array.isArray(children) && children.length === 0)) {
+    return <code className="bg-gray-700 px-1.5 py-0.5 rounded text-sm break-all" {...props} />;
+  }
+  const codeString = String(children).replace(/\n$/, '');
+  // remark-math annotates actual math nodes, so dollar amounts and plain code don't load KaTeX.
+  if (match && /^(math|latex)$/i.test(match[1])) {
+    return (
+      <Suspense fallback={<code>{codeString}</code>}>
+        <MathBlock math={codeString} inline={className.includes('math-inline')} />
+      </Suspense>
+    );
+  }
+  // Guard: skip rendering components for empty or trivially short strings
+  if (!codeString || codeString === 'undefined' || codeString === 'null' || codeString.trim().length < 3) {
+    return <code className="bg-gray-700 px-1.5 py-0.5 rounded text-sm break-all" {...props}>{codeString}</code>;
+  }
+  const codeIndex = node?.position?.start?.line || 0;
+
+  if (match && match[1].toLowerCase() === 'mermaid') {
+    return <MermaidDiagram chart={codeString} onSendMessage={onSendMessage} />;
+  }
+
+  // Render inline chart from ```chart blocks
+  if (match && match[1].toLowerCase() === 'chart') {
+    return <ChartBlockRenderer codeString={codeString} onSendMessage={onSendMessage} />;
+  }
+
+  if (match && match[1].toLowerCase() === 'csv') {
+    return <CsvDataTable csvString={codeString} />;
+  }
+
+  if (match && match[1].toLowerCase() === 'map') {
+    return <MapEmbedRenderer jsonString={codeString} />;
+  }
+
+  if (match && match[1].toLowerCase() === 'json') {
+    let parsed;
+    try {
+      parsed = JSON.parse(codeString);
+    } catch { /* Render as a code block. */ }
+    if (parsed && typeof parsed === 'object' && 'lat' in parsed && 'lng' in parsed && 'zoom' in parsed) {
+      return <MapEmbedRenderer jsonString={codeString} />;
+    }
+  }
+
+  if (match && match[1].toLowerCase() === 'bento') {
+    return <BentoDashboard dataString={codeString} />;
+  }
+
+  const language = match ? match[1].toLowerCase() : '';
+
+  // 3D detection: explicitly tagged as '3d' always renders.
+  // For html/js/untagged blocks, require BOTH a Three.js signature AND
+  // structural markers (importmap, DOCTYPE, or full HTML) to avoid
+  // treating broken AI fragments as renderable 3D scenes.
+  const hasThreeSignature = codeString.includes('THREE.Scene') || codeString.includes('OrbitControls') || codeString.includes('THREE.PerspectiveCamera');
+  const hasStructuralMarker = codeString.includes('importmap') || codeString.includes('<!DOCTYPE') || codeString.includes('<html');
+  const isSubstantial = codeString.length > 200; // Reject tiny broken fragments
+
+  if (language === '3d' ||
+    ((language === 'html' || language === 'javascript' || !language) &&
+      hasThreeSignature && hasStructuralMarker && isSubstantial)) {
+    return streaming ? <GenerationLoader kind="3d" stage="building" />
+      : <ThreeView data={codeString} onSendMessage={onSendMessage} />;
+  }
+
+  return !inline && match ? (
+    <div className="relative group my-4">
+      <div className="flex items-center justify-between bg-[#1e1e1e] px-2 sm:px-4 py-2 rounded-t-lg border-b border-black/50">
+        <div className="flex items-center gap-2">
+          <div className="flex gap-1.5">
+            <div className="w-2.5 h-2.5 rounded-full bg-red-500/80"></div>
+            <div className="w-2.5 h-2.5 rounded-full bg-yellow-500/80"></div>
+            <div className="w-2.5 h-2.5 rounded-full bg-green-500/80"></div>
+          </div>
+          <span className="text-[10px] sm:text-xs text-gray-400 ml-2">{match[1]}</span>
+        </div>
+        <div className="flex items-center gap-1">
+          <button
+            onClick={() => handleCopyCode(codeString, codeIndex)}
+            className="flex items-center gap-1 px-1.5 sm:px-2 py-1 text-[10px] sm:text-xs bg-white/10 hover:bg-white/20 rounded transition-colors"
+            title="Copy code"
+          >
+            {copiedCode === codeIndex ? (
+              <>
+                <Check className="w-3 h-3" />
+                <span className="hidden sm:inline">Copied</span>
+              </>
+            ) : (
+              <>
+                <Copy className="w-3 h-3" />
+                <span className="hidden sm:inline">Copy</span>
+              </>
+            )}
+          </button>
+        </div>
+      </div>
+      <div className="overflow-x-auto">
+        <Suspense fallback={<pre className="p-3 whitespace-pre-wrap">{codeString}</pre>}>
+        <SyntaxHighlighter
+          language={match[1]}
+          PreTag="div"
+          className="!mt-0 !rounded-t-none !text-xs sm:!text-sm"
+          wrapLongLines={true}
+          customStyle={{ margin: 0, fontSize: 'inherit' }}
+          {...props}
+        >
+          {codeString}
+        </SyntaxHighlighter>
+        </Suspense>
+      </div>
+    </div>
+  ) : (
+    <code className="bg-gray-700 px-1.5 py-0.5 rounded text-sm break-all" {...props}>
+      {children}
+    </code>
+  );
+}
+
+export const MessageBubble = ({ content, role, onSendMessage, streaming = false }) => {
   const [copiedCode, setCopiedCode] = useState(null);
-  const [showThinking, setShowThinking] = useState(false);
   const mediaRef = useRef(null);
 
   // Parse reasoning model response (thinking + answer + web search + canvas)
@@ -928,12 +822,12 @@ export const MessageBubble = ({ content, role, onSendMessage }) => {
   };
 
   const { thinking, webSearch, canvas, videos, knowledgeGraph, answer } = parseReasoningResponse(content);
+  const rawMap = useMemo(() => role === 'assistant' && !streaming ? parseMap(answer) : null, [role, streaming, answer]);
   const downloads = parseDownloadBlocks(answer);
-  const isGeneratingFile = answer.includes('[FILE_GENERATING]') && downloads.length === 0;
   let cleanedAnswer = answer.replace(/\[FILE_GENERATING\]/g, '').replace(/\[(?:[A-Z_]*)?DOWNLOAD:\s*\{[\s\S]*?\}\s*\]/gi, '').replace(/\[(?:[A-Z_]+)?DOWNLOAD:[^\]]+\]/gi, '').trim();
   
   // Pre-process math blocks because AI often outputs \[ \] or \( \) instead of $$ and $
-  cleanedAnswer = cleanedAnswer
+  if (!cleanedAnswer.includes('```')) cleanedAnswer = cleanedAnswer
     .replace(/\\\[([\s\S]*?)\\\]/g, '$$$$$1$$$$')
     .replace(/\\\(([\s\S]*?)\\\)/g, '$$$1$$');
 
@@ -960,6 +854,7 @@ export const MessageBubble = ({ content, role, onSendMessage }) => {
         btn.onclick = async (e) => {
           e.preventDefault();
           const url = btn.getAttribute('data-url');
+          if (!/^(https?:\/\/|data:(audio|video|image)\/|blob:)/i.test(url || '')) return;
           const filename = btn.getAttribute('data-filename');
           const fileContent = btn.getAttribute('data-content');
           const fileType = btn.getAttribute('data-type');
@@ -987,54 +882,22 @@ export const MessageBubble = ({ content, role, onSendMessage }) => {
   }, [content]);
 
   // Check if content contains HTML media elements, loader, or file download
-  const hasMediaHTML = answer.includes('<video') || answer.includes('<audio') || answer.includes('media-container') || answer.includes('loader-box') || answer.includes('file-download');
+  const hasMediaHTML = !answer.includes('```') && (answer.includes('<video') || answer.includes('<audio') || answer.includes('media-container') || answer.includes('loader-box') || answer.includes('file-download'));
 
-  const GeneratingSpinner = () => (
-    <div className="flex items-center gap-3 p-3 mt-3 bg-[#1e1e1e]/60 border border-white/5 rounded-xl text-blue-400 w-fit">
-      <div className="w-5 h-5 border-2 border-blue-400/30 border-t-blue-400 rounded-full animate-spin"></div>
-      <span className="text-sm font-medium">Generating structured document...</span>
-    </div>
+  const mediaTag = hasMediaHTML && cleanedAnswer.startsWith('<div class="media-container"') &&
+    cleanedAnswer.match(/<(img|video|audio)\b/i)?.[1];
+  const mediaKind = mediaTag === 'img' ? 'image' : mediaTag;
+  const mediaElement = hasMediaHTML && (
+    <div ref={mediaRef} dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(cleanedAnswer, {
+          ALLOWED_TAGS: ['div', 'span', 'img', 'video', 'audio', 'source', 'button', 'svg', 'path', 'br', 'p'],
+          ALLOWED_ATTR: ['src', 'class', 'title', 'style', 'controls', 'width', 'height', 'viewBox', 'd', 'stroke', 'stroke-width', 'fill', 'alt', 'type']
+        }) }} />
   );
 
   return (
     <div className={`rounded-2xl w-full overflow-x-auto ${role === 'user' ? 'bg-[#171717] border border-white/10 text-white px-3 py-1' : 'text-white px-2 py-1'
       }`}>
-      {thinking && (
-        <Motion.div
-          initial={{ opacity: 0, height: 0 }}
-          animate={{ opacity: 1, height: 'auto' }}
-          className="mb-4 rounded-xl overflow-hidden border border-white/10 bg-white/5"
-        >
-          <button
-            onClick={() => setShowThinking(!showThinking)}
-            className="w-full px-4 py-3 text-left flex items-center justify-between group hover:bg-white/5 transition-colors"
-          >
-            <div className="flex items-center gap-3">
-              <div className="relative flex h-3 w-3">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-500"></span>
-              </div>
-              <span className="text-sm font-medium text-gray-300 group-hover:text-white transition-colors">Thinking Process</span>
-            </div>
-            <span className="text-gray-500 group-hover:text-gray-300">
-              {showThinking ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
-            </span>
-          </button>
-          <AnimatePresence>
-            {showThinking && (
-              <Motion.div
-                initial={{ opacity: 0, height: 0 }}
-                animate={{ opacity: 1, height: 'auto' }}
-                exit={{ opacity: 0, height: 0 }}
-              >
-                <div className="px-4 pb-4 pt-1 text-sm text-gray-400 leading-relaxed font-mono border-t border-white/5">
-                  {thinking}
-                </div>
-              </Motion.div>
-            )}
-          </AnimatePresence>
-        </Motion.div>
-      )}
+      {thinking && <ThinkingView content={thinking} />}
       {webSearch && (
         <div className="mb-4 border-l-4 border-teal-500 bg-teal-500/10 rounded-r-lg p-4">
           <div className="text-sm font-semibold text-teal-400 mb-2">🔍 Web Search Results</div>
@@ -1045,7 +908,7 @@ export const MessageBubble = ({ content, role, onSendMessage }) => {
         <div className="flex flex-col gap-4 mb-4">
           {videos.map((vid, idx) => (
             <div key={idx} className="rounded-xl overflow-hidden shadow-lg border border-gray-600 bg-black aspect-video w-full max-w-3xl">
-              <ReactPlayer url={vid} width="100%" height="100%" controls />
+              <ReactPlayer src={vid} width="100%" height="100%" controls />
             </div>
           ))}
         </div>
@@ -1060,127 +923,14 @@ export const MessageBubble = ({ content, role, onSendMessage }) => {
         <ChartView data={knowledgeGraph} />
       )}
 
-      {hasMediaHTML ? (
-        <div ref={mediaRef} dangerouslySetInnerHTML={{ __html: cleanedAnswer }} />
+      {rawMap ? <MapView key={answer} data={rawMap} /> : hasMediaHTML ? (
+        mediaKind ? <MediaPreview key={mediaKind} kind={mediaKind}>{mediaElement}</MediaPreview> : mediaElement
       ) : (
+        <CodeActions.Provider value={{ streaming, onSendMessage, handleCopyCode, copiedCode }}>
         <ReactMarkdown
           remarkPlugins={[remarkGfm, remarkMath]}
-          rehypePlugins={[rehypeKatex]}
           components={{
-            code({ node, inline, className, children, ...props }) {
-              const match = /language-(\w+)/.exec(className || '');
-              // Guard: if children is undefined/null, return empty inline code
-              if (children == null || (Array.isArray(children) && children.length === 0)) {
-                return <code className="bg-gray-700 px-1.5 py-0.5 rounded text-sm break-all" {...props} />;
-              }
-              const codeString = String(children).replace(/\n$/, '');
-              // Guard: skip rendering components for empty or trivially short strings
-              if (!codeString || codeString === 'undefined' || codeString === 'null' || codeString.trim().length < 3) {
-                return <code className="bg-gray-700 px-1.5 py-0.5 rounded text-sm break-all" {...props}>{codeString}</code>;
-              }
-              const codeIndex = node?.position?.start?.line || 0;
-
-              if (match && match[1].toLowerCase() === 'mermaid') {
-                return <MermaidDiagram chart={codeString} onSendMessage={onSendMessage} />;
-              }
-
-              // Render inline chart from ```chart blocks
-              if (match && match[1].toLowerCase() === 'chart') {
-                return <ChartBlockRenderer codeString={codeString} onSendMessage={onSendMessage} />;
-              }
-
-              if (match && match[1].toLowerCase() === 'csv') {
-                return <CsvDataTable csvString={codeString} />;
-              }
-
-              if (match && match[1].toLowerCase() === 'map') {
-                return <MapEmbedRenderer jsonString={codeString} />;
-              }
-
-              if (match && match[1].toLowerCase() === 'json') {
-                try {
-                  const parsed = JSON.parse(codeString);
-                  if (parsed && typeof parsed === 'object' && 'lat' in parsed && 'lng' in parsed && 'zoom' in parsed) {
-                    return <MapEmbedRenderer jsonString={codeString} />;
-                  }
-                } catch { /* Render as a code block. */ }
-              }
-
-              if (match && match[1].toLowerCase() === 'bento') {
-                return <BentoDashboard dataString={codeString} />;
-              }
-
-              const language = match ? match[1].toLowerCase() : '';
-
-              // 3D detection: explicitly tagged as '3d' always renders.
-              // For html/js/untagged blocks, require BOTH a Three.js signature AND
-              // structural markers (importmap, DOCTYPE, or full HTML) to avoid
-              // treating broken AI fragments as renderable 3D scenes.
-              const hasThreeSignature = codeString.includes('THREE.Scene') || codeString.includes('OrbitControls') || codeString.includes('THREE.PerspectiveCamera');
-              const hasStructuralMarker = codeString.includes('importmap') || codeString.includes('<!DOCTYPE') || codeString.includes('<html');
-              const isSubstantial = codeString.length > 200; // Reject tiny broken fragments
-
-              if (language === '3d' ||
-                ((language === 'html' || language === 'javascript' || !language) &&
-                  hasThreeSignature && hasStructuralMarker && isSubstantial)) {
-                return <ThreeView data={codeString} />;
-              }
-
-              if (match && (match[1].toLowerCase() === 'math' || match[1].toLowerCase() === 'latex')) {
-                return <MathBlock math={codeString} />;
-              }
-
-              return !inline && match ? (
-                <div className="relative group my-4">
-                  <div className="flex items-center justify-between bg-[#1e1e1e] px-2 sm:px-4 py-2 rounded-t-lg border-b border-black/50">
-                    <div className="flex items-center gap-2">
-                      <div className="flex gap-1.5">
-                        <div className="w-2.5 h-2.5 rounded-full bg-red-500/80"></div>
-                        <div className="w-2.5 h-2.5 rounded-full bg-yellow-500/80"></div>
-                        <div className="w-2.5 h-2.5 rounded-full bg-green-500/80"></div>
-                      </div>
-                      <span className="text-[10px] sm:text-xs text-gray-400 ml-2">{match[1]}</span>
-                    </div>
-                    <div className="flex items-center gap-1">
-                      <button
-                        onClick={() => handleCopyCode(codeString, codeIndex)}
-                        className="flex items-center gap-1 px-1.5 sm:px-2 py-1 text-[10px] sm:text-xs bg-white/10 hover:bg-white/20 rounded transition-colors"
-                        title="Copy code"
-                      >
-                        {copiedCode === codeIndex ? (
-                          <>
-                            <Check className="w-3 h-3" />
-                            <span className="hidden sm:inline">Copied</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="w-3 h-3" />
-                            <span className="hidden sm:inline">Copy</span>
-                          </>
-                        )}
-                      </button>
-                    </div>
-                  </div>
-                  <div className="overflow-x-auto">
-                    <SyntaxHighlighter
-                      style={vscDarkPlus}
-                      language={match[1]}
-                      PreTag="div"
-                      className="!mt-0 !rounded-t-none !text-xs sm:!text-sm"
-                      wrapLongLines={true}
-                      customStyle={{ margin: 0, fontSize: 'inherit' }}
-                      {...props}
-                    >
-                      {codeString}
-                    </SyntaxHighlighter>
-                  </div>
-                </div>
-              ) : (
-                <code className="bg-gray-700 px-1.5 py-0.5 rounded text-sm break-all" {...props}>
-                  {children}
-                </code>
-              );
-            },
+            code: MarkdownCode,
             p({ children }) {
               return <p className="mb-3 leading-relaxed break-words">{children}</p>;
             },
@@ -1302,6 +1052,7 @@ export const MessageBubble = ({ content, role, onSendMessage }) => {
         >
           {cleanedAnswer}
         </ReactMarkdown>
+        </CodeActions.Provider>
       )}
 
       {/* File downloads at the bottom of the chat bubble */}
@@ -1327,8 +1078,7 @@ export const MessageBubble = ({ content, role, onSendMessage }) => {
         );
       })}
 
-      {/* Spinner for pending file generations */}
-      {isGeneratingFile && <GeneratingSpinner />}
+
     </div>
   );
 };

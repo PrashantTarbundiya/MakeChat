@@ -1,13 +1,13 @@
+import { GenerationLoader } from './GenerationLoader';
 import React, { useState, useEffect, useRef, Component } from 'react';
-import ReactECharts from 'echarts-for-react';
-import * as echarts from 'echarts';
+import ReactECharts from './ChartEngine';
 import { Maximize2, X, ZoomIn, ZoomOut, Maximize, Sun, Moon } from 'lucide-react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion as Motion, AnimatePresence } from 'framer-motion';
 import { Network, ChevronRight, RotateCcw } from 'lucide-react';
 
 // Pre-fetch world map geometry if needed by the chart
 let worldMapRegistered = false;
-let fetchingMap = false;
+let mapRequest;
 
 // ─── Error Boundary to catch ECharts runtime crashes ───
 class ChartErrorBoundary extends Component {
@@ -114,36 +114,40 @@ const ChartView = ({ data }) => {
   const panStartRef = useRef({ x: 0, y: 0 });
   const chartRef = useRef(null);
 
-  useEffect(() => {
-    const optionStr = JSON.stringify(data);
-    const usesMap = optionStr.includes('"map"');
+  const [expandedNodes, setExpandedNodes] = useState(new Set());
+  const [extraNodes, setExtraNodes] = useState([]);
+  const [extraLinks, setExtraLinks] = useState([]);
 
-    if (usesMap && !worldMapRegistered && !fetchingMap) {
-      fetchingMap = true;
-      fetch('https://raw.githubusercontent.com/johan/world.geo.json/master/countries.geo.json')
-        .then(res => res.json())
-        .then(geoJson => {
-          echarts.registerMap('world', geoJson);
-          worldMapRegistered = true;
-          setMapLoaded(true);
-        })
-        .catch(err => {
-          console.error('Failed to load map data:', err);
-          setError('Failed to load map data for rendering.');
-        })
-        .finally(() => { fetchingMap = false; });
-    } else if (usesMap && worldMapRegistered) {
+  // Each mounted map must settle, even if another message started the request.
+  const usesMap = !!data && JSON.stringify(data).includes('"map"');
+  useEffect(() => {
+    if (!usesMap) return;
+    if (worldMapRegistered) {
       setMapLoaded(true);
+      return;
     }
-  }, [data]);
+    let mounted = true;
+    mapRequest ??= fetch('https://raw.githubusercontent.com/johan/world.geo.json/master/countries.geo.json', { signal: AbortSignal.timeout(20000) })
+      .then(res => {
+        if (!res.ok) throw new Error('Could not load map');
+        return res.json();
+      })
+      .then(async geoJson => {
+        const { registerMap } = await import('echarts');
+        registerMap('world', geoJson);
+        worldMapRegistered = true;
+      })
+      .finally(() => { mapRequest = undefined; });
+    mapRequest.then(
+      () => { if (mounted) setMapLoaded(true); },
+      () => { if (mounted) setError('Failed to load map data for rendering.'); }
+    );
+    return () => { mounted = false; };
+  }, [usesMap]);
 
   if (!data || typeof data !== 'object') {
     return <div className="my-4 text-red-400 text-xs bg-red-500/10 p-4 rounded-xl">Invalid chart data</div>;
   }
-
-  const [expandedNodes, setExpandedNodes] = useState(new Set());
-  const [extraNodes, setExtraNodes] = useState([]);
-  const [extraLinks, setExtraLinks] = useState([]);
 
   // Helper: normalize a single graph node so `name` is always set and unique
   const normalizeNode = (node) => {
@@ -175,7 +179,7 @@ const ChartView = ({ data }) => {
   };
 
   // Generate sub-nodes for graph charts
-  const expandGraphNode = (nodeName, baseNodes, baseLinks) => {
+  const expandGraphNode = (nodeName, baseNodes) => {
     if (expandedNodes.has(nodeName)) return;
 
     const nodeData = baseNodes.find(n => n.name === nodeName);
@@ -230,8 +234,7 @@ const ChartView = ({ data }) => {
       const origSeries = data?.series?.[params.seriesIndex];
       if (!origSeries) return;
       const baseNodes = (origSeries.data || []).map(normalizeNode);
-      const baseLinks = origSeries.links || origSeries.edges || [];
-      expandGraphNode(params.name, baseNodes, baseLinks);
+      expandGraphNode(params.name, baseNodes);
     } else {
       setIsFullscreen(true);
     }
@@ -344,14 +347,7 @@ const ChartView = ({ data }) => {
   };
 
   if (isMap && !mapLoaded && !error) {
-    return (
-      <div className="my-4 rounded-xl border border-white/10 bg-[#1a1a1a] p-8 flex items-center justify-center h-[400px]">
-        <div className="flex flex-col items-center gap-3">
-          <div className="w-6 h-6 border-2 border-emerald-500/30 border-t-emerald-500 rounded-full animate-spin"></div>
-          <span className="text-gray-400 text-sm">Loading map data...</span>
-        </div>
-      </div>
-    );
+    return <GenerationLoader kind="map" stage="opening" />;
   }
 
   if (error) return <div className="my-4 text-red-400 text-xs bg-red-500/10 p-4 rounded-xl">{error}</div>;
@@ -425,7 +421,7 @@ const ChartView = ({ data }) => {
 
       <AnimatePresence>
         {isFullscreen && (
-          <motion.div 
+          <Motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
@@ -510,7 +506,7 @@ const ChartView = ({ data }) => {
                 {isDarkTheme ? <Sun className="w-3.5 sm:w-4 h-3.5 sm:h-4"/> : <Moon className="w-3.5 sm:w-4 h-3.5 sm:h-4"/>}
               </button>
             </div>
-          </motion.div>
+          </Motion.div>
         )}
       </AnimatePresence>
     </>

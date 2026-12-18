@@ -1,0 +1,9 @@
+{
+  "name": "makechat-dev",
+  "private": true,
+  "scripts": {
+    "dev": "node dev.mjs",
+    "test": "node --test Backend/test/*.test.js Frontend/test/*.test.js",
+    "check": "npm test && npm --prefix Frontend run lint && npm --prefix Frontend run build"
+  }
+}

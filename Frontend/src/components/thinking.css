@@ -1,0 +1,138 @@
+.mc-thought {
+  width: min(100%, 680px);
+  min-width: 0;
+  color: #abb3b1;
+  font-size: 14px;
+  line-height: 1.62;
+}
+.mc-thought-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 40px;
+  padding: 5px 10px 5px 4px;
+  border-radius: 11px;
+  font: inherit;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  color: inherit;
+}
+.mc-thought[data-live='true'] .mc-thought-toggle {
+  color: #e8eeec;
+}
+.mc-thought-toggle:disabled {
+  opacity: 1;
+  cursor: default;
+}
+.mc-thought-toggle:enabled {
+  cursor: pointer;
+}
+.mc-thought .mc-thought-toggle:enabled:hover {
+  color: #fff;
+  background: #ffffff0c;
+}
+.mc-thought :focus-visible {
+  outline: 2px solid #63dbb4;
+  outline-offset: 2px;
+}
+.mc-thought-mark {
+  position: relative;
+  width: 27px;
+  height: 27px;
+  display: grid;
+  place-items: center;
+  color: #98a59f;
+}
+.mc-thought[data-live='true'] .mc-thought-mark {
+  color: #75e2bc;
+}
+.mc-thought[data-live='true'] .mc-thought-mark:before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 1.5px solid #66dcb525;
+  border-radius: 50%;
+  border-top-color: #6ce3ba;
+}
+.mc-thought-time {
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+  color: #a1aba6;
+  font-size: 12px;
+}
+.mc-thought-chevron {
+  color: #9ba5a1;
+}
+.mc-thought-toggle[aria-expanded='true'] .mc-thought-chevron {
+  transform: rotate(180deg);
+}
+.mc-note-body {
+  position: relative;
+  margin: 5px 0 10px 17px;
+  padding-left: 21px;
+  border-left: 1px solid #ffffff24;
+}
+.mc-thought[data-live='true'] .mc-note-body {
+  border-color: #76dabb55;
+}
+.mc-notes {
+  max-height: min(220px, 30dvh);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  scrollbar-width: thin;
+  scrollbar-color: #49504e transparent;
+  scrollbar-gutter: stable;
+  padding-right: 12px;
+}
+.mc-notes p {
+  margin: 0;
+}
+.mc-notes p + p {
+  margin-top: 10px;
+}
+.mc-notes strong {
+  color: #e1e7e5;
+  font-weight: 550;
+}
+.mc-thought .mc-latest {
+  position: absolute;
+  right: 16px;
+  bottom: 5px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  background: #1e2422;
+  color: #ebf4f0;
+  border: 1px solid #ffffff25;
+  border-radius: 16px;
+  font-size: 12px;
+  cursor: pointer;
+  padding: 4px 10px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .mc-thought-mark:before {
+    animation: mc-orbit 1.65s linear infinite;
+  }
+  .mc-thought-toggle,
+  .mc-thought-chevron {
+    transition:
+      background-color 0.18s ease,
+      color 0.18s ease,
+      transform 0.2s ease;
+  }
+  .mc-note-body {
+    animation: mc-notes-in 0.2s ease-out;
+  }
+}
+@keyframes mc-orbit {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes mc-notes-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+}

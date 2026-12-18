@@ -3,7 +3,7 @@ import { createInterface } from 'node:readline';
 import { once } from 'node:events';
 
 // OpenAI-compatible providers may split a UTF-8 character or JSON line across reads.
-export async function relayCompletion(body, res, signal) {
+export async function relayCompletion(body, res, signal, emit = chunk => res.write(chunk)) {
   const source = Readable.fromWeb(body, { signal });
   const lines = createInterface({ input: source, crlfDelay: Infinity });
   let fullResponse = '';
@@ -18,7 +18,7 @@ export async function relayCompletion(body, res, signal) {
       const content = event.choices?.[0]?.delta?.content;
       if (!content) continue;
       fullResponse += content;
-      if (!res.write(`data: ${JSON.stringify({ content })}\n\n`)) {
+      if (!emit(`data: ${JSON.stringify({ content })}\n\n`)) {
         await once(res, 'drain', { signal });
       }
     }

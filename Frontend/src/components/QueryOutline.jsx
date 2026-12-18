@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion as Motion, AnimatePresence } from 'framer-motion';
 
 export const QueryOutline = ({ messages, onScrollTo }) => {
   const [isExpanded, setIsExpanded] = useState(false);
@@ -20,7 +20,7 @@ export const QueryOutline = ({ messages, onScrollTo }) => {
       {/* Collapsed: just dots */}
       <AnimatePresence>
         {!isExpanded && (
-          <motion.div
+          <Motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
@@ -29,14 +29,14 @@ export const QueryOutline = ({ messages, onScrollTo }) => {
             {userQueries.map((_, i) => (
               <div key={i} className="w-1.5 h-1.5 rounded-full bg-white/20 hover:bg-white/40 transition-colors" />
             ))}
-          </motion.div>
+          </Motion.div>
         )}
       </AnimatePresence>
 
       {/* Expanded: full query list */}
       <AnimatePresence>
         {isExpanded && (
-          <motion.div
+          <Motion.div
             initial={{ opacity: 0, x: 20, width: 0 }}
             animate={{ opacity: 1, x: 0, width: 'auto' }}
             exit={{ opacity: 0, x: 20, width: 0 }}
@@ -69,7 +69,7 @@ export const QueryOutline = ({ messages, onScrollTo }) => {
                 );
               })}
             </div>
-          </motion.div>
+          </Motion.div>
         )}
       </AnimatePresence>
     </div>

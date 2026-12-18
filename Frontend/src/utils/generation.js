@@ -1,9 +1,11 @@
+import { generationKind, interruptedText } from './generationProgress.js';
 const mediaModels = new Set(['bytez-image', 'bytez-video', 'bytez-audio', 'bytez-music', 'flux-tts']);
 
 export function promptFor(text, requestedMode) {
   const tagged = text.match(/^\[(Search|Think|Canvas):\s*/);
   const content = tagged ? text.slice(tagged[0].length).replace(/\]$/, '') : text;
   let mode = requestedMode || tagged?.[1].toLowerCase();
+  if (!mode && /^\[(?:3D|Diagram|Map|File):/i.test(text)) mode = 'normal';
   if (!mode) {
     if (/latest|current|news|today|recent|what is happening|update on|search for|find information/i.test(text)) mode = 'search';
     else if (/analyze|compare|explain deeply|think about|reasoning|why|how does|complex/i.test(text)) mode = 'think';
@@ -13,8 +15,41 @@ export function promptFor(text, requestedMode) {
   return { content, mode, message: label ? `[${label}: ${content}]` : content };
 }
 
-export function modelHistory(messages) {
-  return JSON.stringify(messages.map(({ role, content }) => ({ role, content })));
+// Transport cap only. The backend chooses complete turns for each provider.
+// Keep the transcript and its edit versions untouched for saving and display.
+export function modelHistory(messages, end = messages.length, onOmitted) {
+  const rows = [];
+  let remaining = 128 * 1024 - 2;
+  for (let i = end - 1; i >= 0 && rows.length < 64; i--) {
+    const { role, content } = messages[i];
+    if (!['assistant', 'user'].includes(role) || typeof content !== 'string') continue;
+    const text = content.includes('data:') ? content.replace(/data:[\w.+/-]+;base64,[\w+/=]+/gi, '[media]') : content;
+    // Leave room for the question paired with a very long answer.
+    let size = 32 * 1024;
+    let row;
+    do {
+      const part = text.length > size
+        ? text.slice(0, size / 2).replace(/[\uD800-\uDBFF]$/, '') + '\n[… omitted …]\n'
+          + text.slice(-size / 2).replace(/^[\uDC00-\uDFFF]/, '')
+        : text;
+      row = JSON.stringify({ role, content: part });
+      size /= 2;
+    } while (row.length > 60 * 1024);
+    if (row.length + 1 > remaining) break;
+    rows.push(row);
+    remaining -= row.length + 1;
+  }
+  if (onOmitted && rows.length < end) {
+    const stop = end - rows.length;
+    const selected = [];
+    for(let i=stop-1; i>=0 && selected.length<8; i--) {
+      const {role, content} = messages[i];
+      if(role !== 'user' || typeof content !== 'string') continue;
+      if (selected.length<2 || i===0 || /\b(must|prefer|decided|require|remember|deadline|goal)\b/i.test(content.slice(0,500))) selected.push(content.slice(0,180));
+    }
+    if(selected.length) onOmitted(selected.reverse().join('\n'));
+  }
+  return '[' + rows.reverse().join(',') + ']';
 }
 
 // Keep only a possible delimiter prefix between chunks. Never rescan prior output.
@@ -29,6 +64,7 @@ export function createReply(model) {
     push({ content, reasoning: delta }) {
       if (delta) reasoning += delta;
       if (!content) return;
+      if (mediaModels.has(model) && content.startsWith('<div class="loader-box"')) return;
       if (mediaModels.has(model) && content.includes('media-container')) {
         answer = content;
         pending = '';
@@ -53,6 +89,7 @@ export function createReply(model) {
       }
       pending = text;
     },
+    hasAnswer: () => /\S/.test(answer),
     snapshot(final = false) {
       if (final) {
         append(pending);
@@ -96,50 +133,70 @@ const transitions = {
 };
 
 // One instance per chat. Only the mounted live reply subscribes to token updates.
-export function createGeneration(model, mode, messages) {
+export function createGeneration(model, mode, messages, prompt = '') {
   const controller = new AbortController();
   const reply = createReply(model);
   const listeners = new Set();
+  const startedAt = Date.now();
+  let thinkingMs;
+  let calls = [];
+  let usage;
+  let progress;
   let snapshot = reply.snapshot();
   let timer;
   const publish = () => {
     timer = undefined;
-    snapshot = reply.snapshot();
+    snapshot = { ...reply.snapshot(), usage, toolCalls:calls, progress, thinkingMs };
     listeners.forEach(listener => listener());
   };
   return {
-    model, mode, messages, controller, phase: 'preparing',
+    model, mode, messages, controller, startedAt, kind: generationKind(model, mode, prompt), phase: 'preparing',
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
     getSnapshot: () => snapshot,
     push(event) {
+      if (event.progress) progress = event.progress;
+      if (event.contextUsage) usage = event.contextUsage;
+
+      if (event.toolApprovalRequired) calls = [...calls, { ...event.toolApprovalRequired,status:'pending' }];
+      if (event.toolCall) calls = [...calls, { ...event.toolCall,status:'running' }];
+      if (event.toolResult) calls = [...calls.filter(c=>c.status!=='running'),event.toolResult];
       reply.push(event);
+      if (thinkingMs === undefined && event.content && reply.hasAnswer()) {
+        thinkingMs = Math.max(1, Date.now() - startedAt);
+      }
       if (listeners.size && timer === undefined) timer = setTimeout(publish, 50);
     },
     resume() {
       clearTimeout(timer);
       publish();
     },
-    partial: () => reply.snapshot(),
+    partial() {
+      const result = reply.snapshot();
+      return { ...result, content: interruptedText(this.kind, result.content) };
+    },
     transition(next) {
       if (!transitions[this.phase]?.includes(next)) throw new Error(`Invalid transition ${this.phase} → ${next}`);
       this.phase = next;
       if (next === 'streaming') return;
       clearTimeout(timer);
-      return reply.snapshot(true);
+      return { ...reply.snapshot(true),usage,toolCalls:calls,thinkingMs:thinkingMs ?? Math.max(1,Date.now()-startedAt) };
     }
   };
 }
 
 export function finishReply(run, outcome, previous) {
-  const { content, thinking } = run.transition(outcome);
+  const { content, thinking, toolCalls, usage, thinkingMs } = run.transition(outcome);
+  if (toolCalls.some(c=>c.status==='pending')) return {
+    role:'assistant', model:run.model, mode:run.mode, content:'Waiting for approval', toolCalls
+  };
   if (outcome === 'failed' || (!content && !thinking)) return previous;
-  const text = outcome === 'stopped' ? `${content} [Stopped]`.trim() : content;
+  const text = outcome === 'stopped' ? `${interruptedText(run.kind,content)} [Stopped]`.trim() : content;
   const versions = previous?.versions?.length ? previous.versions : previous ? [previous.content] : [];
   return {
-    role: 'assistant', content: text, model: run.model, mode: run.mode,
-    thinking: thinking || undefined, versions: [...versions, text], currentVersion: versions.length
+    role: 'assistant', content: text, model: usage?.model || run.model, mode: run.mode, ...(usage && {usage}),
+    ...(toolCalls.length && {toolCalls}), thinking: thinking || undefined, ...(thinking && { thinkingMs }), versions: [...versions, text], currentVersion: versions.length
   };
 }

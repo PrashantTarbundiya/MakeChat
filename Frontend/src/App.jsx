@@ -1,4 +1,12 @@
+import { GenerationLoader } from './components/GenerationLoader';
+import { livePresentation, replyActivity } from './utils/generationProgress';
+import { saveChat } from './utils/chatRequests';
+import { artifactFrom,branchMessages,workspace } from './utils/workspace';
+import { PanelsTopLeft, Ghost } from 'lucide-react';
+import { ContextMeter } from './components/ContextMeter';
 import React from "react";
+import { useExtensions } from './useExtensions';
+import { ToolExecutionView } from './components/ToolExecutionView';
 import { PromptInputBox } from "@/components/ui/ai-prompt-box";
 import { MessageBubble } from "@/components/MessageBubble";
 import { MessageActions } from "@/components/MessageActions";
@@ -17,75 +25,90 @@ import { motion as Motion } from "framer-motion";
 import { Code2, Palette, Lightbulb, FileText, Sparkles } from "lucide-react";
 
 import toast from 'react-hot-toast';
-import { warmUpBackend } from "@/utils/apiFetch";
+import { connection } from "@/utils/apiFetch";
 import { useConversation } from './useConversation';
 
+const Workspace = React.lazy(()=>import('./components/Workspace'));
+const ExtensionsModal = React.lazy(() => import('./components/ExtensionsModal'));
+
 // Streaming updates only redraw this subtree, independent of conversation length.
-function LiveReply({ run }) {
-  const { content: currentResponse, thinking: currentThinking } = React.useSyncExternalStore(
+function LiveReply({ run, connectivity }) {
+  const { content, thinking, toolCalls, progress, thinkingMs } = React.useSyncExternalStore(
     run.subscribe, run.getSnapshot
   );
-  const selectedModel = run.model;
-  const loadingState = run.mode === 'search' ? '🌐 Searching web...'
-    : run.mode === 'think' ? '🧠 Thinking deeply...' : '✨ Generating response...';
+  const { kind, text, stage, detail } = livePresentation(run.kind, content, progress);
+  React.useEffect(() => {
+    if (kind === '3d') import('./components/ThreeView').catch(() => {});
+    if (kind === 'graph' || kind === 'chart') import('./components/Charts').catch(() => {});
+  }, [kind]);
+  const activity = replyActivity({ kind }, thinking, toolCalls, connectivity);
+  const reasoning = activity === 'thinking';
   return (
-    <>
-      {!currentResponse && (
-        <div className="flex flex-col gap-3 justify-start">
-          <div className="bg-white/5 rounded-2xl px-4 py-3 text-white/70 text-sm self-start">
-            <style>
-              {`
-                @keyframes dots{0%,20%{content:''}40%{content:'.'}60%{content:'..'}80%,100%{content:'...'}}
-                @keyframes shimmer{100%{transform:translateX(100%)}}
-              `}
-            </style>
-            <span>{loadingState.replace('...', '')}<span className="inline-block" style={{ animation: 'dots 1.5s infinite' }}></span></span>
-          </div>
-          {['bytez-image', 'bytez-video'].includes(selectedModel) && (
-            <Motion.div
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: 1, scale: 1 }}
-              className="w-[300px] h-[300px] sm:w-[400px] sm:h-[400px] bg-[#1F2023] rounded-2xl flex items-center justify-center border border-white/5 overflow-hidden relative shadow-lg"
-            >
-              <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/5 to-transparent -translate-x-full" style={{ animation: 'shimmer 2s infinite' }} />
-              <div className="flex flex-col items-center gap-4 text-white/20 relative z-10">
-                <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5">
-                  <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
-                  <circle cx="8.5" cy="8.5" r="1.5" />
-                  <polyline points="21 15 16 10 5 21" />
-                </svg>
-              </div>
-            </Motion.div>
-          )}
+    <div className="flex flex-col gap-2 w-full min-w-0">
+      <ToolExecutionView calls={toolCalls} />
+      {(reasoning || thinking) && (
+        <ThinkingView key={reasoning ? 'active' : 'done'} content={thinking} isLoading={reasoning}
+          stage={stage} startedAt={run.startedAt} duration={thinkingMs} />
+      )}
+      {text && (
+        <div className="max-w-[95%]">
+          {run.mode === 'search' ? <SearchView content={text} isLoading />
+            : <MessageBubble content={text} role="assistant" streaming />}
         </div>
       )}
-      {(currentThinking || (currentResponse && !currentResponse.includes('media-container'))) && (
-        <div className="flex justify-start flex-col gap-2 w-full">
-          {currentThinking && (
-            <div className="max-w-[95%]">
-              <ThinkingView content={currentThinking} isLoading={true} />
-            </div>
-          )}
-          {currentResponse && !currentResponse.includes('media-container') && (
-            <div className="max-w-[95%]">
-              {run.mode === 'search' ? (
-                <SearchView content={currentResponse} isLoading={true} />
-              ) : (
-                <MessageBubble content={currentResponse} role="assistant" />
-              )}
-            </div>
-          )}
-        </div>
+      {activity === 'generation' && (
+        <GenerationLoader kind={kind} stage={stage} detail={detail} bytes={progress?.bytes} startedAt={run.startedAt} />
       )}
-    </>
+    </div>
   );
 }
 
 function App({ user, isShared = false }) {
   const { chatId } = useParams();
   const navigate = useNavigate();
-  const { messages, run, opening, send, selectVersion, revision, active, discard, stop } = useConversation(user, isShared);
+  const [options,setOptions] = useState({fallback:false,recall:false});
+  const ext = useExtensions(chatId,user,isShared);
+  const [panel,setPanel]=useState(null);
+  useEffect(()=>{
+    if(!ext.signedIn || isShared) return;
+    const controller=new AbortController();
+    let timer;
+    let previous=new Set();
+    let inFlight=false;
+    async function watch(){
+      if(inFlight) return;
+      inFlight=true;
+      clearTimeout(timer);
+      try{
+        const jobs=await workspace('/jobs',null,'GET',controller.signal);
+        if(!Array.isArray(jobs)||controller.signal.aborted)return;
+        for(const row of jobs){
+          if(previous.has(row._id) && ['completed','failed'].includes(row.status)){
+            toast(row.status==='completed'?'Task ready in Workspace → Tasks':'Task failed. See Workspace → Tasks.');
+          }
+        }
+        previous=new Set(jobs.filter(row=>['running','queued'].includes(row.status)).map(row=>row._id));
+      }catch{/* The task list also refreshes when opened. */}
+      finally{
+        inFlight=false;
+        if(previous.size&&!controller.signal.aborted)timer=setTimeout(watch,10000);
+      }
+    }
+    window.addEventListener('makechat-task',watch);
+    return ()=>{clearTimeout(timer);controller.abort();window.removeEventListener('makechat-task',watch)};
+  },[ext.signedIn,isShared]);
+  const { temporary,projectId,messages, run, opening, send, selectVersion, revision, active, discard, stop, decide } = useConversation(user, isShared, ext.requestPrefs, options);
   const isLoading = !!run || opening;
+  const connectivity = React.useSyncExternalStore(connection.subscribe, connection.snapshot);
+  const reconnecting = connectivity === 'offline' || connectivity === 'database';
+  const [recovery,setRecovery] = useState(0);
+  const retryConnection = async () => {
+    try {
+      await connection.wait();
+      setRecovery(value => value + 1);
+      ext.refresh();
+    } catch { /* The connection banner stays available for another attempt. */ }
+  };
   const currentChatId = chatId || null;
   const [selectedModel, setSelectedModel] = useState('nemotron-super');
   const [editingIndex, setEditingIndex] = useState(null);
@@ -101,10 +124,6 @@ function App({ user, isShared = false }) {
       lastUserMessageRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
   }, [run, messages]);
-
-  useEffect(() => {
-    warmUpBackend();
-  }, []);
 
   const handleScrollToMessage = (index) => {
     const el = messageRefs.current[index];
@@ -122,9 +141,16 @@ function App({ user, isShared = false }) {
     if (isLoading) return;
     setEditingIndex(null);
     setSelectedModel(model);
-    send(message, files, model);
+    return send(message, files, model);
   };
 
+  async function branch(i){
+    try{
+      const copied=branchMessages(messages,i);
+      const chat=await saveChat(null,copied,undefined,false,{projectId,parentId:chatId,title:'Branch · '+copied[0].content.slice(0,40)});
+      navigate('/chat/'+chat._id);
+    }catch{toast.error('Could not save branch.');}
+  }
   const handleRegenerate = () => {
     const previous = messages.at(-1);
     const question = messages.at(-2);
@@ -162,7 +188,7 @@ function App({ user, isShared = false }) {
       return;
     }
     setEditingIndex(null);
-    if (!currentChatId && !isShared) discard('');
+    if (!currentChatId && !isShared && !temporary && !projectId) discard('');
     else navigate('/chat', { replace: true });
   };
 
@@ -222,7 +248,13 @@ function App({ user, isShared = false }) {
         setSidebarOpen={setSidebarOpen} 
         currentChatId={currentChatId}
         onShare={handleShareCurrentChat}
-      />
+      >
+        {ext.signedIn && !isShared && <>
+          {temporary ? <button className="text-sm flex items-center gap-1 text-emerald-300 p-2" title="End temporary chat" onClick={handleNewChat}><Ghost size={16}/>Temporary<span className="hidden sm:inline"> · End</span></button> :
+          <button aria-label="Workspace" className="text-sm flex items-center gap-2 text-zinc-300 hover:text-emerald-300 hover:bg-white/10 rounded-lg transition-colors duration-200 p-2" onClick={()=>setPanel({tab:'Projects'})}><PanelsTopLeft size={17}/><span className="hidden sm:inline">{projectId?'Project':'Workspace'}</span></button>}
+        </>}
+        {!isShared && <ContextMeter privateMode={temporary||!!projectId} run={run} messages={messages} options={options} change={setOptions} />}
+      </Header>
       <Sidebar
         user={user}
         onNewChat={handleNewChat}
@@ -230,12 +262,13 @@ function App({ user, isShared = false }) {
         currentChatId={currentChatId}
         backgroundGenerations={active}
         onDeleted={discard}
-        refreshTrigger={revision}
+        refreshTrigger={revision + recovery}
         isOpen={sidebarOpen}
         setIsOpen={setSidebarOpen}
+        onExtensions={!temporary && ext.signedIn ? ext.open : null}
         onOpenSettings={() => setSettingsOpen(true)}
       />
-      <div className={`flex flex-col flex-1 transition-all duration-300 ${sidebarOpen ? 'lg:ml-64' : 'ml-0'} h-screen`}>
+      <div className={`flex flex-col flex-1 min-w-0 transition-all duration-300 ${sidebarOpen ? 'lg:ml-64' : 'ml-0'} h-screen`}>
         <div className="flex-1 overflow-y-auto p-2 sm:p-4 pt-[70px] md:pt-[80px] pb-[120px] md:pb-[140px] scrollbar-thin scrollbar-thumb-black scrollbar-track-black">
           <div className="mx-auto space-y-4 w-full transition-all duration-300 max-w-[800px]">
             {messages.length === 0 && !isLoading && (
@@ -262,7 +295,7 @@ function App({ user, isShared = false }) {
                     {user?.name ? `Welcome back, ${user.name}` : 'Welcome to MakeChat'}
                   </h1>
                   <p className="text-gray-400 text-base md:text-lg max-w-xl mx-auto font-medium">
-                    How can I help you today?
+                    {temporary?'Messages stay in this tab. No history, memory or tools.':projectId?'New chat in your project':'How can I help you today?'}
                   </p>
                 </Motion.div>
 
@@ -338,10 +371,11 @@ function App({ user, isShared = false }) {
                           />
                         ) : msg.role === 'assistant' ? (
                           <div className="flex flex-col gap-2 w-full">
+                            <ToolExecutionView calls={msg.toolCalls} onDecide={isLastAssistant && !isLoading && !isShared ? decide : null} />
                             {msg.thinking && (
-                              <ThinkingView content={msg.thinking} isLoading={false} />
+                              <ThinkingView content={msg.thinking} duration={msg.thinkingMs} stopped={msg.content?.endsWith('[Stopped]')} />
                             )}
-                            {msg.mode === 'canvas' ? (
+                            {msg.toolCalls?.some(c=>c.status==='pending') ? null : msg.mode === 'canvas' ? (
                               <CanvasView content={msg.content} />
                             ) : msg.mode === 'search' ? (
                               <SearchView content={msg.content} />
@@ -367,6 +401,8 @@ function App({ user, isShared = false }) {
                         role={msg.role}
                         isLast={isLastAssistant}
                         isLoading={isLoading}
+                        onBranch={!temporary && !isShared && chatId ? ()=>branch(i):null}
+                        onArtifact={!temporary && !isShared && msg.content && !msg.toolCalls?.some(c=>c.status==='pending') ? ()=>setPanel({tab:'Artifacts',asset:artifactFrom(msg.content)}):null}
                         onRegenerate={handleRegenerate}
                         onEdit={() => handleEdit(i)}
                         onCopy={() => handleCopy(msg.content, i)}
@@ -390,13 +426,23 @@ function App({ user, isShared = false }) {
                 </React.Fragment>
               );
             })}
-            {opening && <p role="status" className="text-gray-400">Loading chat…</p>}
-            {run && <LiveReply run={run} />}
+            {opening && !run && !reconnecting && <p role="status" className="text-gray-400">Loading chat…</p>}
+            {run && <LiveReply run={run} connectivity={connectivity} />}
           </div>
         </div>
         <div className={`fixed bottom-0 left-0 right-0 p-2 sm:p-3 bg-gradient-to-t from-black via-black/95 to-transparent backdrop-blur-sm ${sidebarOpen ? 'lg:left-64' : 'left-0'} z-10 pb-safe`}>
           <div className="w-full mx-auto max-w-[800px]">
+            {(reconnecting || connectivity === 'failed') && (
+              <div role="status" className="text-center text-zinc-300 text-sm py-2 bg-black">
+                {connectivity === 'database' ? 'Connecting to chat storage…'
+                  : reconnecting ? 'Reconnecting to MakeChat…'
+                  : 'MakeChat is offline. Retry when the server is available.'}
+                {connectivity === 'failed' && <button type="button" className="ml-2 text-emerald-300 hover:underline"
+                  onClick={retryConnection}>Retry</button>}
+              </div>
+            )}
             {!opening && <PromptInputBox
+              extensions={!temporary && ext.signedIn ? ext : null}
               onSend={handleSendMessage}
               isLoading={isLoading}
               defaultModel={selectedModel}
@@ -406,8 +452,12 @@ function App({ user, isShared = false }) {
           </div>
         </div>
       </div>
+      {panel && <React.Suspense fallback={<div role="status" className="fixed top-12 right-4 text-zinc-300">Opening workspace…</div>}><Workspace onChatDeleted={id=>{discard(id);setRecovery(n=>n+1)}} onProjectDeleted={id=>{if(projectId===id)navigate('/chat',{replace:true})}} initial={panel} projectId={projectId} messages={messages} close={()=>setPanel(null)} navigate={path=>{setPanel(null);navigate(path)}}/></React.Suspense>}
       <QueryOutline messages={messages} onScrollTo={handleScrollToMessage} />
-      <Settings user={user} isOpen={settingsOpen} setIsOpen={setSettingsOpen} onLogout={handleLogout} />
+      {ext.visible && <React.Suspense fallback={<p role="status" className="fixed top-20 left-1/2">Opening Extensions…</p>}>
+        <ExtensionsModal ext={ext} chatId={chatId} />
+      </React.Suspense>}
+      <Settings onExtensions={ext.open} user={user} isOpen={settingsOpen} setIsOpen={setSettingsOpen} onLogout={handleLogout} />
 
 
 

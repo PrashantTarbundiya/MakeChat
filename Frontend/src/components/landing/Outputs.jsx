@@ -1,4 +1,4 @@
-import { motion, useMotionValue, useSpring, useTransform } from 'framer-motion';
+import { motion as Motion, useMotionValue, useSpring, useTransform } from 'framer-motion';
 
 const outputs = [
   { id: '01', title: 'GPT-4o', category: 'OpenAI', image: 'https://res.cloudinary.com/durcxd0dn/image/upload/v1767339212/gpt4_v2_l51l2y.jpg' },
@@ -28,7 +28,7 @@ const GlitchCard = ({ output }) => {
   };
 
   return (
-    <motion.div 
+    <Motion.div
       initial={{ opacity: 0, scale: 0.9 }}
       whileInView={{ opacity: 1, scale: 1 }}
       onMouseMove={handleMouseMove}
@@ -63,7 +63,7 @@ const GlitchCard = ({ output }) => {
             <div className="h-px w-full bg-white/20 origin-left scale-x-0 group-hover:scale-x-100 transition-transform duration-500 shadow-[0_0_10px_white]" />
          </div>
       </div>
-    </motion.div>
+    </Motion.div>
   );
 }
 

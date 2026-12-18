@@ -1,5 +1,5 @@
 import React from 'react';
-import { motion, useScroll, useTransform } from 'framer-motion';
+import { motion as Motion, useScroll, useTransform } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
 import { MessageSquarePlus } from 'lucide-react';
 
@@ -23,7 +23,7 @@ export const Hero = () => {
       <div className="relative z-20 container mx-auto px-4 flex flex-col items-center justify-center h-full">
 
         {/* Versions / Tags */}
-        <motion.div
+        <Motion.div
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.2 }}
@@ -33,9 +33,9 @@ export const Hero = () => {
             <span className="text-[10px] text-white/40 tracking-[0.2em]">PLATFORM VER</span>
             <span className="text-xs text-white/80 font-mono">3.0.0_STABLE</span>
           </div>
-        </motion.div>
+        </Motion.div>
 
-        <motion.div
+        <Motion.div
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.2 }}
@@ -48,13 +48,13 @@ export const Hero = () => {
               OPERATIONAL
             </span>
           </div>
-        </motion.div>
+        </Motion.div>
 
         {/* Central Graphic Container */}
         <div className="relative w-full max-w-5xl aspect-square md:aspect-video flex items-center justify-center">
 
           {/* The Ring */}
-          <motion.div
+          <Motion.div
             style={{ scale, opacity: glowOpacity }}
             animate={{ rotate: 360 }}
             transition={{ duration: 40, repeat: Infinity, ease: "linear" }}
@@ -64,10 +64,10 @@ export const Hero = () => {
             <div className="absolute top-0 left-1/2 -translate-x-1/2 -translate-y-1.5 w-3 h-3 bg-emerald-500/80 rounded-full shadow-[0_0_20px_#10b981]" />
             <div className="absolute bottom-0 left-1/2 -translate-x-1/2 translate-y-1.5 w-3 h-3 bg-white/50 rounded-full" />
             <div className="absolute left-0 top-1/2 -translate-x-1.5 -translate-y-1/2 w-2 h-8 bg-emerald-500/20 rounded-full blur-sm" />
-          </motion.div>
+          </Motion.div>
 
           {/* Inner Ring */}
-          <motion.div
+          <Motion.div
             style={{ scale, opacity: glowOpacity }}
             animate={{ rotate: -360 }}
             transition={{ duration: 30, repeat: Infinity, ease: "linear" }}
@@ -76,7 +76,7 @@ export const Hero = () => {
 
           {/* Main Title */}
           <h1 className="relative z-30 text-center flex flex-col items-center justify-center pointer-events-none select-none mix-blend-difference">
-            <motion.span
+            <Motion.span
               style={{ y: y1 }}
               initial={{ opacity: 0, scale: 0.8 }}
               animate={{ opacity: 1, scale: 1 }}
@@ -84,8 +84,8 @@ export const Hero = () => {
               className="text-4xl md:text-8xl font-bold tracking-tighter text-transparent bg-clip-text bg-gradient-to-b from-white via-white to-white/40 leading-none mb-2 md:mb-6"
             >
               UNIFIED AI
-            </motion.span>
-            <motion.span
+            </Motion.span>
+            <Motion.span
               style={{ y: y2 }}
               initial={{ opacity: 0, scale: 0.8 }}
               animate={{ opacity: 1, scale: 1 }}
@@ -93,22 +93,22 @@ export const Hero = () => {
               className="text-4xl md:text-8xl font-bold tracking-tighter text-transparent bg-clip-text bg-gradient-to-t from-white via-white to-white/40 leading-none"
             >
               INTELLIGENCE
-            </motion.span>
+            </Motion.span>
           </h1>
         </div>
 
         {/* Subtitle */}
-        <motion.p
+        <Motion.p
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.6 }}
           className="relative z-30 text-white/60 text-center max-w-lg mx-auto text-sm md:text-base leading-relaxed mt-[-40px] md:mt-[-100px]"
         >
           Access GPT-4, Claude 3.5, Gemini, and DeepSeek in one powerful interface. The only chat platform you'll ever need.
-        </motion.p>
+        </Motion.p>
 
         {/* Mobile CTA Button */}
-        <motion.div
+        <Motion.div
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.8 }}
@@ -120,10 +120,10 @@ export const Hero = () => {
           >
             START CHATTING <MessageSquarePlus className="w-5 h-5" />
           </button>
-        </motion.div>
+        </Motion.div>
 
         {/* Scroll Indicator */}
-        <motion.div
+        <Motion.div
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           transition={{ delay: 1.5, duration: 1 }}
@@ -131,7 +131,7 @@ export const Hero = () => {
         >
           <span className="text-[10px] uppercase tracking-[0.2em] text-white/30">Explore The Future</span>
           <div className="w-[1px] h-12 bg-gradient-to-b from-white/0 via-white/20 to-white/0" />
-        </motion.div>
+        </Motion.div>
 
       </div>
     </section>

@@ -1,3 +1,4 @@
+import { expireSession } from '../utils/session';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchWithRetry } from '../utils/apiFetch';
 
@@ -27,13 +28,7 @@ export function useChatHistory(userId, query, revision) {
         headers: { Authorization: `Bearer ${token}` }, signal
       });
       if (signal.aborted) return;
-      if (response.status === 401) {
-        localStorage.removeItem('token');
-        localStorage.removeItem('user');
-        localStorage.removeItem('cachedChats');
-        window.location.href = '/login';
-        return;
-      }
+      if (response.status === 401) { expireSession(token); return; }
       if (!response.ok) throw new Error('History unavailable');
       const data = await response.json();
       if (signal.aborted) return;

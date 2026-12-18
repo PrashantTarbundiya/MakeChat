@@ -1,6 +1,6 @@
 import React from 'react';
 import { TrendingUp, TrendingDown, Clock, Activity, BarChart2, Newspaper, Globe } from 'lucide-react';
-import { motion } from 'framer-motion';
+import { motion as Motion } from 'framer-motion';
 
 export const BentoDashboard = ({ dataString }) => {
   let data;
@@ -28,7 +28,7 @@ export const BentoDashboard = ({ dataString }) => {
   return (
     <div className="my-6 grid grid-cols-1 md:grid-cols-3 gap-4 font-sans max-w-4xl">
       {/* Key Stats Widget */}
-      <motion.div
+      <Motion.div
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
         className="md:col-span-2 grid grid-cols-2 gap-4"
@@ -53,10 +53,10 @@ export const BentoDashboard = ({ dataString }) => {
             </div>
           );
         })}
-      </motion.div>
+      </Motion.div>
 
       {/* Sentiment Gauge Widget */}
-      <motion.div
+      <Motion.div
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ delay: 0.1 }}
@@ -83,10 +83,10 @@ export const BentoDashboard = ({ dataString }) => {
           <div className="text-3xl font-bold bg-clip-text text-transparent bg-gradient-to-t from-white/80 to-white">{sentiment.score}</div>
         </div>
         <div className={`font-semibold tracking-wide z-10 ${getSentimentColor(sentiment.score)}`}>{sentiment.label}</div>
-      </motion.div>
+      </Motion.div>
 
       {/* Live News Ticker Widget */}
-      <motion.div
+      <Motion.div
         initial={{ opacity: 0, y: 20 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ delay: 0.2 }}
@@ -110,7 +110,7 @@ export const BentoDashboard = ({ dataString }) => {
             </div>
           ))}
         </div>
-      </motion.div>
+      </Motion.div>
     </div>
   );
 };

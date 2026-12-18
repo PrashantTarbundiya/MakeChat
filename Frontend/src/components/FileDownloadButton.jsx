@@ -168,7 +168,7 @@ export const FileDownloadButton = ({ filename, type = 'text/plain', content, url
                   bytes[i] = binary.charCodeAt(i);
                 }
                 blob = new Blob([bytes], { type });
-              } catch (e) {
+              } catch {
                 blob = new Blob([content], { type });
               }
             } else {

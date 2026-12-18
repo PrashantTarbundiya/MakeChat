@@ -1,5 +1,5 @@
 import React, { useRef } from 'react';
-import { motion, useScroll, useTransform } from 'framer-motion';
+import { motion as Motion, useScroll } from 'framer-motion';
 import { Thinking } from './Thinking';
 
 const steps = [
@@ -28,7 +28,7 @@ const steps = [
 
 const StepCard = ({ step }) => (
   <div className="min-h-screen flex items-center justify-center py-20">
-    <motion.div 
+    <Motion.div
       initial={{ opacity: 0, x: 50 }}
       whileInView={{ opacity: 1, x: 0 }}
       viewport={{ margin: "-20% 0px -20% 0px" }}
@@ -69,7 +69,7 @@ const StepCard = ({ step }) => (
              )}
          </div>
       </div>
-    </motion.div>
+    </Motion.div>
   </div>
 );
 
@@ -92,13 +92,13 @@ export const GrowthProtocol = () => {
            <div className="flex flex-col gap-12 relative">
              {/* Progress Line */}
              <div className="absolute left-[7px] top-2 bottom-2 w-[1px] bg-white/10">
-                <motion.div 
+                <Motion.div
                   style={{ scaleY: scrollYProgress, transformOrigin: "top" }}
                   className="w-full h-full bg-emerald-500"
                 />
              </div>
 
-             {steps.map((step, index) => {
+             {steps.map((step) => {
                return (
                  <div key={step.id} className="relative pl-8">
                    <span className="absolute left-0 top-1/2 -translate-y-1/2 w-4 h-4 bg-black border border-white/20 rounded-full z-10" />

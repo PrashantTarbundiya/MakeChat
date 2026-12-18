@@ -1,41 +1,44 @@
-import { fetchWithRetry } from './apiFetch.js';
+import { expireSession } from './session';
+import { connection, fetchWithRetry } from './apiFetch.js';
 import { modelHistory, readEvents } from './generation.js';
 
 const api = import.meta.env.VITE_API_URL + '/api';
 
-function headers() {
-  return { Authorization: `Bearer ${localStorage.getItem('token')}` };
+function headers(token) {
+  return { Authorization: `Bearer ${token}` };
 }
 
-async function check(response) {
-  if (response.status === 401) {
-    for (const key of ['token', 'user', 'cachedChats']) localStorage.removeItem(key);
-    window.location.href = '/login';
-  }
+async function check(response, requestToken) {
+  if (response.status === 401) expireSession(requestToken);
+  if (response.status === 503) throw new Error('Chat storage is temporarily unavailable. Please try again.');
   if (!response.ok) throw new Error(`Request failed (${response.status}). Please try again.`);
   return response;
 }
 
 export async function loadChat(path, signal) {
-  const response = await fetchWithRetry(`${api}/chat/${path}`, { headers: headers(), signal });
-  return (await check(response)).json();
+  const requestToken = localStorage.getItem('token');
+  const response = await fetchWithRetry(`${api}/chat/${path}`, { headers: headers(requestToken), signal });
+  return (await check(response, requestToken)).json();
 }
 
-export async function saveChat(chatId, messages, signal, keepalive = false) {
-  const body = { chatId, messages };
-  if (!chatId) body.title = messages[0]?.content.slice(0, 50) || 'New Chat';
+export async function saveChat(chatId, messages, signal, keepalive = false, metadata = {}) {
+  const body = { chatId, messages, ...metadata };
+  if (!chatId && !body.title) body.title = messages[0]?.content.slice(0, 50) || 'New Chat';
+  const requestToken = localStorage.getItem('token');
   const response = await fetchWithRetry(`${api}/chat/save?summary=1`, {
-    method: 'POST', headers: { ...headers(), 'Content-Type': 'application/json' },
+    method: 'POST', headers: { ...headers(requestToken), 'Content-Type': 'application/json' },
     body: JSON.stringify(body), signal, keepalive
   }, { retries: chatId && !keepalive ? 2 : 0 });
-  return (await check(response)).json();
+  return (await check(response, requestToken)).json();
 }
 
-export async function forkChat(token, signal) {
-  const response = await fetch(`${api}/chat/shared/${token}/fork`, {
-    method: 'POST', headers: headers(), signal
+export async function forkChat(token, signal, extensions) {
+  const requestToken = localStorage.getItem('token');
+  const response = await fetchWithRetry(`${api}/chat/shared/${token}/fork`, {
+    method: 'POST', headers: { ...headers(requestToken), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ extensions }), signal
   });
-  return (await check(response)).json();
+  return (await check(response, requestToken)).json();
 }
 
 export async function makeUserMessage(prompt, file, signal) {
@@ -45,8 +48,9 @@ export async function makeUserMessage(prompt, file, signal) {
   const body = new FormData();
   body.append('file', file);
   try {
+    const requestToken = localStorage.getItem('token');
     const response = await fetchWithRetry(`${api}/upload/file`, { method: 'POST', body, signal }, { retries: 2 });
-    const data = await (await check(response)).json();
+    const data = await (await check(response, requestToken)).json();
     if (!data.url) throw new Error('Missing upload URL');
     msg.filePublicId = data.publicId;
     if (image) msg.content += `![Uploaded Image](${data.url})\n\n`;
@@ -58,18 +62,29 @@ export async function makeUserMessage(prompt, file, signal) {
   return msg;
 }
 
-export async function streamChat(run, chatId, userId, message, files) {
+export async function streamChat(run, chatId, message, files, options = {}) {
+  const { extensions, decision } = options;
+  const signal = run.controller.signal;
+  await connection.wait(signal);
   const body = new FormData();
   body.append('message', message);
   body.append('model', run.model);
-  body.append('userId', userId);
-  body.append('chatId', chatId);
-  body.append('history', modelHistory(run.messages.slice(0, -1)));
+  if (options.fallback) body.append('fallback','1');
+  if (options.recall) body.append('recall','1');
+  if(options.temporary) body.append('temporary','1');
+  else body.append('chatId', chatId);
+  if (!decision) body.append('history', modelHistory(run.messages, run.messages.length - 1, text=>body.append('summary',text)));
+  if (extensions) body.append('extensions', JSON.stringify(extensions));
   for (const file of files) body.append('files', file);
-  const response = await fetchWithRetry(`${api}/ai/chat`, {
-    method: 'POST', headers: headers(), body, signal: run.controller.signal
+  // An upstream failure may arrive after the tool already ran. Never replay a turn automatically.
+  const requestToken = localStorage.getItem('token');
+  const response = await fetch(`${api}/ai/${decision ? 'tool-confirm' : 'chat'}`, {
+    method: 'POST', signal,
+    headers: decision ? { ...headers(requestToken),'Content-Type':'application/json' } : headers(requestToken),
+    body: decision ? JSON.stringify(decision) : body
   });
-  await check(response);
+  if (response.status===409) throw new Error('This action expired or was already decided.');
+  await check(response, requestToken);
   if (!response.body) throw new Error('No response stream.');
   await readEvents(response.body, run.push);
 }

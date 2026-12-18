@@ -1,7 +1,7 @@
 import axios from 'axios';
 import { load } from 'cheerio';
 
-export async function performWebSearch(query) {
+export async function performWebSearch(query, signal) {
   try {
     // ---- HACK: 100% Accurate Live Finance Data (Yahoo Finance Bypass) ----
     const searchLower = query.toLowerCase();
@@ -23,14 +23,14 @@ export async function performWebSearch(query) {
         if (finalTarget.length > 0) {
           // 1. Find the ticker symbol using Yahoo Finance Search
           let searchRes = await axios.get(`https://query2.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(finalTarget)}`, {
-              headers: { 'User-Agent': 'Mozilla/5.0' }
+              signal,timeout:5500,headers: { 'User-Agent': 'Mozilla/5.0' }
           });
 
           // Fallback: If no results, try just the very first word
           if (!searchRes.data || !searchRes.data.quotes || searchRes.data.quotes.length === 0) {
              const firstWord = finalTarget.split(' ')[0];
              searchRes = await axios.get(`https://query2.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(firstWord)}`, {
-                 headers: { 'User-Agent': 'Mozilla/5.0' }
+                 signal,timeout:5500,headers: { 'User-Agent': 'Mozilla/5.0' }
              });
           }
           
@@ -41,7 +41,7 @@ export async function performWebSearch(query) {
             for (const q of topQuotes) {
               try {
                 const chartRes = await axios.get(`https://query1.finance.yahoo.com/v8/finance/chart/${q.symbol}?interval=1d`, {
-                  headers: { 'User-Agent': 'Mozilla/5.0' }
+                  signal,timeout:5500,headers: { 'User-Agent': 'Mozilla/5.0' }
                 });
                 
                 if (chartRes.data && chartRes.data.chart.result.length > 0) {
@@ -77,7 +77,7 @@ export async function performWebSearch(query) {
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
       },
-      timeout: 5000
+      signal,timeout: 5000
     });
 
     const $ = load(response.data);
@@ -98,7 +98,7 @@ export async function performWebSearch(query) {
 
     // Fallback to DuckDuckGo
     const ddgResponse = await axios.get('https://api.duckduckgo.com/', {
-      params: { q: query, format: 'json', no_html: 1, skip_disambig: 1 }
+      signal,timeout:5000,params: { q: query, format: 'json', no_html: 1, skip_disambig: 1 }
     });
 
     const data = ddgResponse.data;

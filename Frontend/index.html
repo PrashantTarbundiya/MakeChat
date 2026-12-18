@@ -2,6 +2,13 @@
 <html lang="en">
 
 <head>
+  <script>
+    // Remove the OAuth code from the URL before analytics or other resources load.
+    if (location.pathname === '/auth/google/callback' && location.search) {
+      window.makechatGoogleReturn = location.search;
+      history.replaceState(null, '', location.pathname);
+    }
+  </script>
   <!-- Google tag (gtag.js) -->
   <script async src="https://www.googletagmanager.com/gtag/js?id=G-T0RE7K9LGR"></script>
   <script>
@@ -13,9 +20,9 @@
   </script>
   <meta charset="UTF-8" />
   <link rel="icon" type="image/png"
-    href="https://res.cloudinary.com/durcxd0dn/image/upload/v1764748775/cropped_circle_image_no7c6p.png" />
+    href="/makechat.png" />
   <link rel="apple-touch-icon"
-    href="https://res.cloudinary.com/durcxd0dn/image/upload/v1764748775/cropped_circle_image_no7c6p.png" />
+    href="/makechat.png" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#000000" />
 
@@ -43,7 +50,7 @@
   <meta property="og:description"
     content="Access GPT-4, Claude 3.5, Gemini Pro, DeepSeek R1 and 10+ AI models for free. Compare responses, generate images, analyze documents, and get multi-model consensus." />
   <meta property="og:image"
-    content="https://res.cloudinary.com/durcxd0dn/image/upload/v1764748775/cropped_circle_image_no7c6p.png" />
+    content="https://make-chat.vercel.app/makechat.png" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta property="og:locale" content="en_US" />
@@ -55,7 +62,7 @@
   <meta name="twitter:description"
     content="Access GPT-4, Claude 4.5, Gemini Pro, DeepSeek R1 and 10+ AI models for free. Compare responses, generate images, and more." />
   <meta name="twitter:image"
-    content="https://res.cloudinary.com/durcxd0dn/image/upload/v1764748775/cropped_circle_image_no7c6p.png" />
+    content="https://make-chat.vercel.app/makechat.png" />
   <meta name="twitter:creator" content="@MakeChat" />
 
   <!-- Schema.org markup -->
@@ -91,7 +98,7 @@
         "Fork conversations to explore alternate paths",
         "Markdown rendering and code syntax highlighting"
       ],
-      "screenshot": "https://res.cloudinary.com/durcxd0dn/image/upload/v1764748775/cropped_circle_image_no7c6p.png",
+      "screenshot": "https://make-chat.vercel.app/makechat.png",
       "browserRequirements": "Requires JavaScript. Supports Chrome, Firefox, Safari, Edge.",
       "softwareVersion": "2.0",
       "releaseNotes": "Enhanced multi-model support with DeepSeek R1, improved UI/UX, and faster response times."

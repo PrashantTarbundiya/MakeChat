@@ -1,5 +1,6 @@
+import { expireSession } from '../utils/session';
 import { useState, useEffect, useMemo } from 'react';
-import { Menu, X, Plus, MessageSquare, Settings, Trash2, Edit2, Share2, MoreVertical, Search, Sparkles } from 'lucide-react';
+import { Menu, X, Plus, MessageSquare, LayoutGrid, Trash2, Edit2, Share2, MoreVertical, Search, Sparkles } from 'lucide-react';
 import { motion as Motion, AnimatePresence } from 'framer-motion';
 import { ModelsModal } from './ModelsModal';
 import { fetchWithRetry } from '../utils/apiFetch';
@@ -50,7 +51,7 @@ function groupChatsByTime(chats) {
 }
 
 // ─── Component ────────────────────────────────────────────────────────────────
-export const Sidebar = ({ user, onNewChat, onDeleted, onSelectChat, currentChatId, backgroundGenerations, refreshTrigger, isOpen, setIsOpen, onOpenSettings }) => {
+export const Sidebar = ({ user, onNewChat, onDeleted, onSelectChat, currentChatId, backgroundGenerations, refreshTrigger, isOpen, setIsOpen, onOpenSettings, onExtensions }) => {
   const [menuOpen, setMenuOpen] = useState(null);
   const [editingId, setEditingId] = useState(null);
   const [editTitle, setEditTitle] = useState('');
@@ -62,9 +63,7 @@ export const Sidebar = ({ user, onNewChat, onDeleted, onSelectChat, currentChatI
   const query = searchQuery.trim();
   const { chats, change, status, reload, more } = useChatHistory(user?.id, query, refreshTrigger);
   const groupedChats = useMemo(() => groupChatsByTime(chats), [chats]);
-  const paging = status === 'loading' ? (
-    <p className="text-center py-3 text-sm text-gray-400">Loading chats…</p>
-  ) : status === 'failed' || more ? (
+  const paging = status !== 'loading' && (status === 'failed' || more) ? (
     <button className="w-full py-3 text-sm text-emerald-400" onClick={status === 'failed' ? reload : more}>
       {status === 'failed' ? 'Retry loading chats' : 'Load more chats'}
     </button>
@@ -95,13 +94,7 @@ export const Sidebar = ({ user, onNewChat, onDeleted, onSelectChat, currentChatI
         method: 'DELETE',
         headers: { 'Authorization': `Bearer ${token}` }
       });
-      if (response.status === 401) {
-        localStorage.removeItem('token');
-        localStorage.removeItem('user');
-        localStorage.removeItem('cachedChats');
-        window.location.href = '/login';
-        return;
-      }
+      if (response.status === 401) { expireSession(token); return; }
       if (!response.ok) {
         throw new Error(`Failed to delete chat (${response.status})`);
       }
@@ -138,12 +131,7 @@ export const Sidebar = ({ user, onNewChat, onDeleted, onSelectChat, currentChatI
         headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ title: editTitle })
       });
-      if (response.status === 401) {
-        localStorage.removeItem('token');
-        localStorage.removeItem('user');
-        localStorage.removeItem('cachedChats');
-        window.location.href = '/login';
-      }
+      if (response.status === 401) { expireSession(token); return; }
       if (!response.ok) throw new Error('Rename failed');
     } catch {
       toast.error('Failed to rename chat');
@@ -186,6 +174,9 @@ export const Sidebar = ({ user, onNewChat, onDeleted, onSelectChat, currentChatI
             <Sparkles className="w-4 sm:w-5 h-4 sm:h-5 transition-all duration-300 group-hover:rotate-12 group-hover:scale-110 group-hover:text-emerald-400" />
             Models
           </button>
+          {onExtensions && <button onClick={onExtensions} className="ext-entry flex w-full items-center gap-2 rounded-lg bg-white/5 px-3 sm:px-4 py-2 text-sm">
+            <LayoutGrid className="w-4 h-4 sm:w-5 sm:h-5"/> Apps
+          </button>}
         </div>
 
         {/* ── Chat list with time categories ── */}
@@ -232,7 +223,7 @@ export const Sidebar = ({ user, onNewChat, onDeleted, onSelectChat, currentChatI
                             >
                               <MessageSquare className="w-4 h-4 flex-shrink-0" />
                               <span className="truncate text-sm">{chat.title}</span>
-                              {backgroundGenerations?.has(chat._id) && (
+                              {backgroundGenerations?.has(chat._id) && chat._id !== currentChatId && (
                                 <span className="w-2 h-2 bg-emerald-500 rounded-full animate-pulse flex-shrink-0" />
                               )}
                             </button>
@@ -263,7 +254,7 @@ export const Sidebar = ({ user, onNewChat, onDeleted, onSelectChat, currentChatI
                                         method: 'POST',
                                         headers: { 'Authorization': `Bearer ${token}` }
                                       });
-                                      if (response.status === 401) { localStorage.removeItem('token'); localStorage.removeItem('user'); localStorage.removeItem('cachedChats'); window.location.href = '/login'; return; }
+                                      if (response.status === 401) { expireSession(token); return; }
                                       if (response.ok) {
                                         const data = await response.json();
                                         const shareUrl = `${window.location.origin}/share/${data.shareToken}`;

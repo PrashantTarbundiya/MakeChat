@@ -1,5 +1,5 @@
 import React from 'react';
-import { motion } from 'framer-motion';
+import { motion as Motion } from 'framer-motion';
 
 const stats = [
   { label: 'Top Models', value: '10+', sub: 'GPT-4, Claude, Gemini & More' },
@@ -13,7 +13,7 @@ export const Stats = () => {
       <div className="container mx-auto px-6">
         <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
           {stats.map((stat, index) => (
-            <motion.div
+            <Motion.div
               key={index}
               initial={{ opacity: 0, y: 30 }}
               whileInView={{ opacity: 1, y: 0 }}
@@ -26,7 +26,7 @@ export const Stats = () => {
               </h3>
               <p className="text-lg text-white font-medium mb-1">{stat.label}</p>
               <p className="text-sm text-white/40">{stat.sub}</p>
-            </motion.div>
+            </Motion.div>
           ))}
         </div>
       </div>

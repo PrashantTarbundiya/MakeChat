@@ -1,13 +1,12 @@
+import { GoogleCallback } from './pages/GoogleCallback.jsx';
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
-import { GoogleOAuthProvider } from '@react-oauth/google'
 import { Toaster } from 'react-hot-toast'
 import './index.css'
 import GoogleAnalytics from './components/GoogleAnalytics.jsx'
 import { Login } from './pages/Login.jsx'
 import { Signup } from './pages/Signup.jsx'
-import { GoogleCallback } from './pages/GoogleCallback.jsx'
 import { ForgotPassword } from './pages/ForgotPassword.jsx'
 import { lazy, Suspense, useState } from 'react'
 
@@ -24,7 +23,6 @@ export const Root = () => {
   });
 
   return (
-    <GoogleOAuthProvider clientId={import.meta.env.VITE_GOOGLE_CLIENT_ID}>
       <BrowserRouter>
         <GoogleAnalytics />
         <Toaster
@@ -55,16 +53,15 @@ export const Root = () => {
         <Suspense fallback={<div role="status">Loading…</div>}>
           <Routes>
             <Route path="/" element={<LandingPage />} />
-            <Route path="/login" element={!user ? <Login onLogin={setUser} /> : <Navigate to="/chat" />} />
-            <Route path="/signup" element={!user ? <Signup onSignup={setUser} /> : <Navigate to="/chat" />} />
-            <Route path="/forgot-password" element={!user ? <ForgotPassword /> : <Navigate to="/chat" />} />
-            <Route path="/auth/google/callback" element={<GoogleCallback />} />
+            <Route path="/login" element={!user ? <Login onLogin={setUser} /> : <Navigate to="/chat" replace />} />
+            <Route path="/signup" element={!user ? <Signup onSignup={setUser} /> : <Navigate to="/chat" replace />} />
+            <Route path="/forgot-password" element={!user ? <ForgotPassword /> : <Navigate to="/chat" replace />} />
+            <Route path="/auth/google/callback" element={<GoogleCallback user={user} onLogin={setUser} />} />
             <Route path="/share/:token" element={<App user={user} isShared={true} />} />
-            <Route path="/chat/:chatId?" element={user ? <App user={user} /> : <Navigate to="/login" />} />
+            <Route path="/chat/:chatId?" element={user ? <App user={user} /> : <Navigate to="/login" replace />} />
           </Routes>
         </Suspense>
       </BrowserRouter>
-    </GoogleOAuthProvider>
   );
 };
 

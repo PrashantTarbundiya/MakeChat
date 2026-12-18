@@ -1,3 +1,5 @@
+import Papa from 'papaparse';
+
 // File generation utilities for common formats
 
 export const generatePDF = async (htmlContent, filename = 'document.pdf') => {
@@ -36,20 +38,9 @@ export const generatePDF = async (htmlContent, filename = 'document.pdf') => {
 };
 
 export const generateCSV = (data, filename = 'data.csv') => {
-  // data can be: array of objects, array of arrays, or PapaParse unparse compatible
-  let csvString;
-
-  if (typeof Papa !== 'undefined' && Papa) {
-    // Use PapaParse if available
-    if (Array.isArray(data) && typeof data[0] === 'object' && !Array.isArray(data[0])) {
-      csvString = Papa.unparse(data);
-    } else {
-      csvString = data.map(row => Array.isArray(row) ? row.join(',') : row).join('\n');
-    }
-  } else {
-    // Fallback
-    csvString = data.map(row => Array.isArray(row) ? row.join(',') : row).join('\n');
-  }
+  const csvString = Array.isArray(data) && data.length && typeof data[0] !== 'object'
+    ? Papa.unparse(data.map(value => [value]))
+    : Papa.unparse(data);
 
   return {
     filename,
@@ -166,7 +157,8 @@ const escapeXml = (str) =>
 // ZIP bundler (multiple files)
 export const generateZIP = async (files, filename = 'archive.zip') => {
   // files = [{ name: 'a.txt', content: '...' }, { name: 'b.json', content: {...} }]
-  if (typeof JSZip === 'undefined') {
+  const { JSZip } = globalThis;
+  if (!JSZip) {
     console.warn('JSZip not loaded — cannot create ZIP');
     return null;
   }

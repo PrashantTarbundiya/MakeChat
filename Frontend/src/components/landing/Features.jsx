@@ -1,10 +1,11 @@
 import React from 'react';
-import { motion } from 'framer-motion';
+import { motion as Motion } from 'framer-motion';
 import { Sparkles, Brain, Zap, MessageCircle, Network, MapPin, FileText, Box } from 'lucide-react';
 
 import { useMotionValue, useSpring, useTransform } from 'framer-motion';
 
-const FeatureCard = ({ title, description, icon: Icon, delay, className = "" }) => {
+const FeatureCard = ({ title, description, icon, delay, className = "" }) => {
+  const Icon = icon;
   const x = useMotionValue(0);
   const y = useMotionValue(0);
 
@@ -32,7 +33,7 @@ const FeatureCard = ({ title, description, icon: Icon, delay, className = "" }) 
   };
 
   return (
-    <motion.div
+    <Motion.div
       initial={{ opacity: 0, y: 20 }}
       whileInView={{ opacity: 1, y: 0 }}
       viewport={{ once: true }}
@@ -57,7 +58,7 @@ const FeatureCard = ({ title, description, icon: Icon, delay, className = "" }) 
           <h3 className="text-xl font-semibold text-white mb-2">{title}</h3>
           <p className="text-white/50 leading-relaxed text-sm">{description}</p>
       </div>
-    </motion.div>
+    </Motion.div>
   );
 };
 
@@ -68,7 +69,7 @@ export const Features = () => {
         
         {/* Text Reveal Selection */}
         <div className="min-h-[50vh] flex flex-col justify-center mb-32">
-          <motion.h2 
+          <Motion.h2
             initial={{ opacity: 0 }}
             whileInView={{ opacity: 1 }}
             viewport={{ margin: "-200px" }}
@@ -80,19 +81,19 @@ export const Features = () => {
             <span className="block text-transparent bg-clip-text bg-gradient-to-r from-emerald-200 to-emerald-600">
                MULTI-MODEL AI.
             </span>
-          </motion.h2>
+          </Motion.h2>
         </div>
 
         <div className="mb-20">
-          <motion.h2 
+          <Motion.h2
              initial={{ opacity: 0, y: 20 }}
              whileInView={{ opacity: 1, y: 0 }}
              viewport={{ once: true }}
              className="text-3xl md:text-5xl font-bold text-white mb-6 tracking-tight"
           >
             INTELLIGENCE <span className="text-transparent bg-clip-text bg-gradient-to-r from-emerald-200 to-emerald-600">UNLEASHED</span>
-          </motion.h2>
-          <motion.p
+          </Motion.h2>
+          <Motion.p
              initial={{ opacity: 0, y: 20 }}
              whileInView={{ opacity: 1, y: 0 }}
              viewport={{ once: true }}
@@ -100,7 +101,7 @@ export const Features = () => {
              className="text-white/60 max-w-2xl text-lg"
           >
              Compare models, generate assets, and access live data. The ultimate workspace for next-gen thinkers.
-          </motion.p>
+          </Motion.p>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
@@ -146,7 +147,7 @@ export const Features = () => {
 
         {/* Creative Studio Tools */}
         <div className="mt-12">
-          <motion.div
+          <Motion.div
             initial={{ opacity: 0, y: 20 }}
             whileInView={{ opacity: 1, y: 0 }}
             viewport={{ once: true }}
@@ -155,7 +156,7 @@ export const Features = () => {
           >
             <h4 className="text-xs font-bold tracking-[0.2em] text-emerald-400/80 uppercase">Creative Studio</h4>
             <div className="h-px bg-gradient-to-r from-emerald-500/20 to-transparent flex-1" />
-          </motion.div>
+          </Motion.div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             <FeatureCard 

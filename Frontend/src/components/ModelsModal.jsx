@@ -1,5 +1,5 @@
 import { X, Sparkles, Network, Map, FileCode2, Image as ImageIcon, Film, Mic, Music, BrainCircuit, Cuboid } from 'lucide-react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion as Motion, AnimatePresence } from 'framer-motion';
 
 export const ModelsModal = ({ isOpen, onClose, onSelectModel }) => {
   const modelCategories = [
@@ -33,7 +33,7 @@ export const ModelsModal = ({ isOpen, onClose, onSelectModel }) => {
       {isOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 overflow-hidden">
           {/* Stunning Animated Backdrop */}
-          <motion.div
+          <Motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
@@ -41,7 +41,7 @@ export const ModelsModal = ({ isOpen, onClose, onSelectModel }) => {
             onClick={onClose}
           />
 
-          <motion.div
+          <Motion.div
             initial={{ opacity: 0, scale: 0.95, y: 20 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.95, y: 20 }}
@@ -74,7 +74,7 @@ export const ModelsModal = ({ isOpen, onClose, onSelectModel }) => {
 
             <div className="flex-1 overflow-y-auto pr-2 -mr-2 space-y-8 scrollbar-thin scrollbar-thumb-white/10 scrollbar-track-transparent pb-4">
               {modelCategories.map((category, catIdx) => (
-                <motion.div
+                <Motion.div
                   initial={{ opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ delay: catIdx * 0.1 }}
@@ -89,8 +89,8 @@ export const ModelsModal = ({ isOpen, onClose, onSelectModel }) => {
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {category.models.map((model, i) => (
-                      <motion.button
+                    {category.models.map((model) => (
+                      <Motion.button
                         whileHover={{ scale: 1.02, y: -2 }}
                         whileTap={{ scale: 0.98 }}
                         key={model.id}
@@ -115,13 +115,13 @@ export const ModelsModal = ({ isOpen, onClose, onSelectModel }) => {
                             {model.desc}
                           </span>
                         </div>
-                      </motion.button>
+                      </Motion.button>
                     ))}
                   </div>
-                </motion.div>
+                </Motion.div>
               ))}
             </div>
-          </motion.div>
+          </Motion.div>
         </div>
       )}
     </AnimatePresence>

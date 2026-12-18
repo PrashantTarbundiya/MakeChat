@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { motion, useSpring, useMotionValue } from 'framer-motion';
+import React, { useEffect } from 'react';
+import { motion as Motion, useSpring, useMotionValue } from 'framer-motion';
 
 export const Spotlight = () => {
   const mouseX = useMotionValue(0);
@@ -21,7 +21,7 @@ export const Spotlight = () => {
   }, [mouseX, mouseY]);
 
   return (
-    <motion.div
+    <Motion.div
       style={{
         position: 'fixed',
         left: 0,

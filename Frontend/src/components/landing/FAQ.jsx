@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion as Motion, AnimatePresence } from 'framer-motion';
 import { Plus, Minus } from 'lucide-react';
 
 const faqs = [
@@ -41,7 +41,7 @@ const FAQItem = ({ question, answer, isOpen, onClick }) => {
       </button>
       <AnimatePresence>
         {isOpen && (
-          <motion.div
+          <Motion.div
             initial={{ height: 0, opacity: 0 }}
             animate={{ height: "auto", opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}
@@ -51,7 +51,7 @@ const FAQItem = ({ question, answer, isOpen, onClick }) => {
             <p className="pb-6 text-white/60 leading-relaxed pr-8">
               {answer}
             </p>
-          </motion.div>
+          </Motion.div>
         )}
       </AnimatePresence>
     </div>
@@ -64,7 +64,7 @@ export const FAQ = () => {
   return (
     <section className="py-24 bg-black">
       <div className="container mx-auto px-6 max-w-3xl">
-        <motion.div
+        <Motion.div
           initial={{ opacity: 0, y: 20 }}
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true }}
@@ -74,7 +74,7 @@ export const FAQ = () => {
             Frequently Asked
           </h2>
           <div className="h-px w-full bg-white/10 mb-12" />
-        </motion.div>
+        </Motion.div>
 
         <div className="bg-white/5 border border-white/10 rounded-3xl p-8 backdrop-blur-sm">
           {faqs.map((faq, i) => (

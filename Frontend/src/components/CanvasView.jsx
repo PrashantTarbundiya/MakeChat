@@ -1,7 +1,7 @@
 import { MessageBubble } from './MessageBubble';
 import { Code2, Sparkles, CheckCircle2, Play, Layout } from 'lucide-react';
-import { motion, AnimatePresence } from 'framer-motion';
-import { useState, useEffect, useRef } from 'react';
+import { motion as Motion, AnimatePresence } from 'framer-motion';
+import { useState } from 'react';
 
 // Enhanced Code Extractor for React/HTML/JS
 const extractExecuteableCode = (content) => {
@@ -34,7 +34,6 @@ const extractExecuteableCode = (content) => {
 export const CanvasView = ({ content, isLoading = false }) => {
   const [viewMode, setViewMode] = useState('code'); // 'code' or 'preview'
   const { code, type } = extractExecuteableCode(content);
-  const iframeRef = useRef(null);
 
   // Generate srcDoc for execution
   const getPreviewHtml = () => {
@@ -154,14 +153,8 @@ export const CanvasView = ({ content, isLoading = false }) => {
     return '';
   };
 
-  useEffect(() => {
-    if (code && viewMode === 'preview' && iframeRef.current) {
-        iframeRef.current.srcdoc = getPreviewHtml();
-    }
-  }, [code, viewMode]);
-
   return (
-    <motion.div 
+    <Motion.div
       initial={{ opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.4, ease: "easeOut" }}
@@ -207,7 +200,7 @@ export const CanvasView = ({ content, isLoading = false }) => {
           {isLoading && (
             <div className="flex items-center gap-1.5 opacity-50">
               {[1, 2, 3].map((i) => (
-                <motion.div 
+                <Motion.div
                   key={i}
                   className="w-1.5 h-1.5 bg-violet-500/50 rounded-full"
                   animate={{ scale: [1, 1.5, 1], opacity: [0.3, 1, 0.3] }}
@@ -227,7 +220,7 @@ export const CanvasView = ({ content, isLoading = false }) => {
           ) : (
             <div className="w-full flex-grow h-[500px] bg-white">
                <iframe
-                  ref={iframeRef}
+                  srcDoc={getPreviewHtml()}
                   className="w-full h-full border-none"
                   sandbox="allow-scripts allow-modals allow-forms allow-popups"
                   title="Preview"
@@ -236,6 +229,6 @@ export const CanvasView = ({ content, isLoading = false }) => {
           )}
         </div>
       </div>
-    </motion.div>
+    </Motion.div>
   );
 };
