@@ -1,344 +1,150 @@
-# 🤖 MakeChat - AI Chat Application
+# MakeChat
 
-A full-stack AI chat application with multi-model support, user authentication, file uploads, web search, and conversation memory.
+[Open MakeChat](https://make-chat.vercel.app/) · [Workspace guide](docs/workspace.md) · [Apps, skills and MCP](docs/extensions.md)
 
-![React](https://img.shields.io/badge/React-19.2.0-blue)
-![Node.js](https://img.shields.io/badge/Node.js-Express-green)
-![MongoDB](https://img.shields.io/badge/Database-MongoDB-brightgreen)
-![Tailwind CSS](https://img.shields.io/badge/Styling-Tailwind%20CSS-38B2AC)
+MakeChat is a multi-model chat app with a project workspace. Ask a question about a file, use a connected app to bring in more context, then keep the result as an editable artifact, chart, canvas or 3D scene.
 
-## ✨ Features
+![MakeChat landing page with its original orbital animation and shortcuts for skills and connected apps](docs/landing.png)
 
-- 🎯 **Multi-AI Model Support** - Google Gemini, OpenRouter, Groq, HuggingFace
-- 🔐 **Authentication** - JWT & Google OAuth 2.0
-- 💬 **Real-time Chat** - Streaming responses with markdown support
-- 🎲 **3D Model Generation** - Interactive, code-generated Three.js models in real-time
-- 🗺️ **Canvas Generation** - Interactive maps and Mermaid.js diagram generation
-- 📁 **File Upload** - PDF & DOCX document processing
-- 🔍 **Web Search** - Integrated search capabilities
-- 🧠 **User Memory** - Personalized conversation context
-- 🎨 **Modern UI** - Responsive design with Framer Motion animations
-- 📝 **Syntax Highlighting** - Code block rendering
-- ☁️ **Cloud Storage** - Cloudinary integration
+## Try a project in five minutes
 
-## 🏗️ Project Structure
+1. Open **Workspace → Projects → New project**. Name it *Launch review*, add instructions and start a project chat.
+2. Paste the sample below or attach your own CSV. Ask **“Plot signups by week and explain the biggest change.”**
+3. Choose **Open as artifact** on the answer, then **Save**. In **Canvas**, drag the artifact onto the board or tap it on a phone. Add a note and choose **Save canvas**.
+4. Open **Apps → Skills → New skill**. Enter *Weekly review* as the name and *Summarize the trend, flag one risk and suggest a next step* as the instructions. Save, then type `/weekly-review` in chat.
+5. To use a spreadsheet instead, connect Google Sheets in **Apps**, type `@` and select the app. Provide the sheet link and range. Review the requested tool action before approving it.
 
-```
-MakeChat/
-├── Backend/
-│   ├── config/          # Configuration files
-│   │   ├── cloudinary.js
-│   │   ├── db.js
-│   │   └── systemPrompt.js
-│   ├── middleware/      # Authentication middleware
-│   ├── models/          # MongoDB schemas
-│   │   ├── Chat.js
-│   │   ├── User.js
-│   │   └── UserMemory.js
-│   ├── routes/          # API endpoints
-│   │   ├── ai.js
-│   │   ├── auth.js
-│   │   ├── chat.js
-│   │   ├── memory.js
-│   │   └── upload.js
-│   ├── utils/           # Helper functions
-│   ├── .env
-│   ├── package.json
-│   └── server.js
-│
-└── Frontend/
-    ├── src/
-    │   ├── components/  # React components
-    │   ├── pages/       # Page components
-    │   ├── App.jsx
-    │   └── main.jsx
-    ├── .env
-    ├── package.json
-    ├── tailwind.config.js
-    └── vite.config.js
+```csv
+week,signups
+May 4,84
+May 11,116
+May 18,102
+May 25,148
+Jun 1,135
+Jun 8,192
 ```
 
-## 🚀 Quick Start
+## What you can do
 
-### Prerequisites
+| Area | Features |
+| --- | --- |
+| Chat | Stream replies, switch models, use voice input, search the web, attach files and branch from an earlier answer. LLM Council combines responses from several models. |
+| Context | Inspect estimated context usage, pin material and manage memory. Related-chat recall and backup model routing are opt-in. |
+| Workspace | Keep project instructions and reference notes with your chats. Save and edit artifacts, preview Markdown or HTML, and explore related material in **Knowledge**. |
+| Canvas and 3D studio | Arrange cards by dragging or using the keyboard. Expand charts, graphs and scenes, reopen saved boards or models, and delete saved items with confirmation. |
+| Generation | Create maps, diagrams, charts, documents and 3D content. Configured providers also support images, video and audio. |
+| Code and research | Run JavaScript or a subset of Python in the browser. Use **Tasks** for background research with sources and **Workflows** for up to six ordered steps. |
+| Collaboration | Invite project members to edit shared artifacts, canvases and workflows. Each member keeps their own chats, tasks and usage. Share individual conversations by link. |
+| Apps and skills | Connect Google Workspace, GitHub, Slack, Notion, Linear and Sentry. Select an app with `@` or invoke a skill with `/`. Import plain Markdown or `SKILL.md`. Advanced settings support MCP servers and custom tools. |
+| Installed app | Install from a supported browser over HTTPS. The app opens directly to chat. The service worker caches static resources and supplies an offline fallback. Chat, generation and connected services require a network connection. |
 
-- Node.js (v18 or higher)
-- MongoDB (local or Atlas)
-- API keys for AI models
+Availability depends on the selected model, provider credentials and permissions. **Temporary chat** skips history, persistent uploads, memory and extension tools. Model and search providers still receive the data required to answer. Read the [workspace guide](docs/workspace.md) for sharing boundaries, job limits and context settings.
 
-### Backend Setup
+## Run locally
 
-1. Navigate to Backend directory:
-```bash
-cd Backend
+Use Node.js 22.12 or later, npm, and a local MongoDB instance or Atlas connection. The frontend and backend have separate npm lockfiles. Run these commands from the repository root.
+
+```sh
+npm ci --prefix Backend
+npm ci --prefix Frontend
 ```
 
-2. Install dependencies:
-```bash
-npm install
+The backend install downloads Chrome for Puppeteer. Allow time and disk space for that step.
+
+### Backend configuration
+
+Create `Backend/.env`. Fill in values locally and keep this file out of Git. The AI router initializes multiple SDKs at startup, so configure their keys before testing chat.
+
+```dotenv
+PORT=8000
+MONGODB_URI=mongodb://127.0.0.1:27017/ai-chat
+JWT_SECRET=
+FRONTEND_URL=http://localhost:5173
+CONNECTOR_ENCRYPTION_KEY=
+
+OPENROUTER_API_KEY=
+GROQ_API_KEY=
+GEMINI_API=
+BYTEZ_API=
+NVIDIA_API_KEY=
+
+BREVO_API_KEY=
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+
+CLOUDINARY_CLOUD_NAME=
+CLOUDINARY_API_KEY=
+CLOUDINARY_API_SECRET=
 ```
 
-3. Create `.env` file:
-```env
-PORT=5000
-MONGODB_URI=your_mongodb_connection_string
-JWT_SECRET=your_jwt_secret
+- Generate **two independent secrets**, one for `JWT_SECRET` and one for `CONNECTOR_ENCRYPTION_KEY`. Run the following command separately for each. The connector key must be exactly 64 hexadecimal characters. Keep it stable across restarts and all instances using the same encrypted records. Back it up before deploying.
+- Email verification and password resets need Brevo and a verified sender. Google sign-in uses a Google web client. Cloudinary handles persistent uploads. Background generation and backup routing use OpenRouter.
+- For dedicated Google, GitHub or Slack credentials, tool policies, database connections and MCP settings, follow the [extension setup guide](docs/extensions.md).
 
-# AI Model API Keys (choose at least one)
-GEMINI_API_KEY=your_gemini_api_key
-OPENROUTER_API_KEY=your_openrouter_api_key
-GROQ_API_KEY=your_groq_api_key
-HUGGINGFACE_API_KEY=your_huggingface_api_key
-
-# Google OAuth
-GOOGLE_CLIENT_ID=your_google_client_id
-GOOGLE_CLIENT_SECRET=your_google_client_secret
-
-# Cloudinary (for file uploads)
-CLOUDINARY_CLOUD_NAME=your_cloud_name
-CLOUDINARY_API_KEY=your_api_key
-CLOUDINARY_API_SECRET=your_api_secret
-
-# Web Search API
-SEARCH_API_KEY=your_search_api_key
+```sh
+node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
 ```
 
-4. Start the server:
-```bash
-npm run dev
-```
+### Context limits and downloads
 
-Server runs on: **http://localhost:8000**
+The chat meter shows estimated input, the configured window and the available reply allowance. MakeChat selects recent exchanges after budgeting for the current request, files and tools. Chat and workspace writing steps use [per-model limits](Backend/utils/contextBudget.js). A provider may stop earlier. For a smaller deployment, set `LLM_CONTEXT_TOKENS` or `LLM_OUTPUT_TOKENS` in the backend environment. Per-model settings such as `LLM_OUTPUT_TOKENS_GPT_OSS` take priority. These settings can lower the built-in ceilings.
 
-### Frontend Setup
+Use **Download answer** beneath a reply to save Word, PDF, Markdown or plain text. Word and PDF exports require sign-in. Generated files are cached for 30 days. If a Word or PDF link has expired, MakeChat can rebuild the document from the saved answer. PDF printing needs Chromium on the backend. MakeChat falls back to installed Google Chrome if Puppeteer's cache is empty. To select another installation, set `PUPPETEER_EXECUTABLE_PATH`.
 
-1. Navigate to Frontend directory:
-```bash
-cd Frontend
-```
+### Frontend configuration
 
-2. Install dependencies:
-```bash
-npm install
-```
+Create `Frontend/.env`. Only public configuration belongs in `VITE_` variables. Set the Google client ID to the same public ID used for sign-in on the backend.
 
-3. Create `.env` file:
-```env
+```dotenv
 VITE_API_URL=http://localhost:8000
-VITE_GOOGLE_CLIENT_ID=your_google_client_id
+VITE_GOOGLE_CLIENT_ID=
 ```
 
-4. Start the development server:
-```bash
-npm run dev
-```
-
-App runs on: **http://localhost:5173**
-
-## 🔑 API Keys Setup
-
-### Google Gemini
-1. Visit [Google AI Studio](https://makersuite.google.com/app/apikey)
-2. Create an API key
-3. Add to `.env` as `GEMINI_API_KEY`
-
-### OpenRouter
-1. Sign up at [OpenRouter](https://openrouter.ai/)
-2. Generate API key
-3. Add to `.env` as `OPENROUTER_API_KEY`
-
-### Groq
-1. Visit [Groq Console](https://console.groq.com/)
-2. Create API key
-3. Add to `.env` as `GROQ_API_KEY`
+Start both services from the root with `npm run dev`. Visit [localhost:5173](http://localhost:5173) and check [API health](http://localhost:8000/health) for `dbConnected: true`. The launcher reuses services already listening on ports 5173 and 8000. Restart the relevant service after editing its environment.
 
 ### Google OAuth
-1. Go to [Google Cloud Console](https://console.cloud.google.com/)
-2. Create OAuth 2.0 credentials
-3. Add authorized redirect URIs
-4. Add credentials to `.env`
 
-### Cloudinary
-1. Sign up at [Cloudinary](https://cloudinary.com/)
-2. Get credentials from dashboard
-3. Add to `.env`
+In [Google Auth Platform → Clients](https://console.cloud.google.com/auth/clients), edit the **Web application** client used by the relevant flow. Add each URL as a separate entry. Replace the hosted examples if you deploy under other domains.
 
-## 📡 API Endpoints
+| Setting | Local development | Hosted MakeChat |
+| --- | --- | --- |
+| Authorized JavaScript origin | `http://localhost:5173` | `https://make-chat.vercel.app` |
+| Redirect URI for redirect-based sign-in | `http://localhost:5173/auth/google/callback` | `https://make-chat.vercel.app/auth/google/callback` |
+| Redirect URI for backend connectors | `http://localhost:8000/api/extensions/oauth/callback` | `https://makechat-uf23.onrender.com/api/extensions/oauth/callback` |
 
-### Authentication
-- `POST /api/auth/register` - Register new user
-- `POST /api/auth/login` - Login user
-- `POST /api/auth/google` - Google OAuth login
+With the shared Google client on localhost and `PUBLIC_API_URL` unset, Vite also handles connector returns at the local sign-in URI. Production connectors use the backend callback. If using a separate connector client, register its callback on that client. Enable the Google APIs you intend to use and add test users if the consent screen is in testing.
 
-### Chat
-- `POST /api/ai/chat` - Send message to AI
-- `GET /api/chat/history` - Get chat history
-- `DELETE /api/chat/:chatId` - Delete chat
+## Verify and deploy
 
-### Memory
-- `POST /api/memory` - Save user memory
-- `GET /api/memory` - Get user memories
-- `PUT /api/memory/:id` - Update memory
-- `DELETE /api/memory/:id` - Delete memory
+| Command from the root | Purpose |
+| --- | --- |
+| `npm test` | Run frontend and backend Node tests |
+| `npm run check` | Run tests, frontend ESLint and the production build |
+| `npm run build --prefix Frontend` | Build the browser app in `Frontend/dist` |
+| `npm start --prefix Backend` | Start the API and its database-backed worker |
 
-### Upload
-- `POST /api/upload` - Upload file (PDF/DOCX)
+**Backend on Render.** Set the root to `Backend`, build with `npm ci` and start with `npm start`. Set the backend variables in the hosting dashboard, including `NODE_ENV=production`, `FRONTEND_URL` and `PUBLIC_APP_URL` for the web origin, and `PUBLIC_API_URL` for the API origin. Use the port supplied by the host. Check `/health` after deployment. Background jobs pause while the service sleeps.
 
-## 🛠️ Tech Stack
+**Frontend on Vercel.** Set the root to `Frontend`, use the Vite preset and publish `dist`. Set `VITE_API_URL` to the HTTPS backend origin and `VITE_GOOGLE_CLIENT_ID` to the public web client ID before building. Keep the SPA rewrites and popup headers in [vercel.json](Frontend/vercel.json). Check sign-in, a saved chat, a skill and a connector after deployment.
 
-### Frontend
-- **React 19.2** - UI library
-- **Vite** - Build tool
-- **Tailwind CSS** - Styling
-- **Framer Motion** - Animations
-- **React Router** - Navigation
-- **React Markdown** - Markdown rendering
-- **Lucide React** - Icons
-- **React Hot Toast** - Notifications
+## Where to look
 
-### Backend
-- **Node.js** - Runtime
-- **Express** - Web framework
-- **MongoDB** - Database
-- **Mongoose** - ODM
-- **JWT** - Authentication
-- **Passport** - OAuth
-- **Multer** - File uploads
-- **Cloudinary** - Cloud storage
-- **Axios** - HTTP client
+- [Frontend](Frontend/src) uses React, Vite and Tailwind. Charts, code highlighting, math and 3D renderers load on demand.
+- [Backend](Backend) uses Express, Mongoose and MongoDB. [Routes](Backend/routes) handle authentication, chat, AI, extensions and workspace requests. [Services](Backend/services) handle model context, OAuth, tools and jobs.
+- [Frontend tests](Frontend/test) and [backend tests](Backend/test) cover the two halves of the app. Include a regression test with fixes and run `npm run check` before opening a pull request.
 
-### AI Models
-- Google Gemini
-- OpenRouter (GPT-4, Claude, etc.)
-- Groq
-- HuggingFace
+## Troubleshooting
 
-## 📦 Key Dependencies
+| Symptom | Check |
+| --- | --- |
+| History or saving returns 503 | Wait for `/health` to report a connected database. Verify the MongoDB URI and network access. |
+| Apps asks for encrypted connections | Check `CONNECTOR_ENCRYPTION_KEY` on the running API service and redeploy with the correct key. |
+| Google reports `redirect_uri_mismatch` | Match the URL in Google’s error details to the redirect list on the exact client ID. Check the protocol, path and trailing slash. |
+| A skill will not save | Enter a name and instructions. Leave the command blank to generate it, or choose a unique command without spaces. |
+| The app opens an older build | Accept the update prompt and reload. Check the deployed commit and API origin. |
 
-### Backend
-```json
-{
-  "@google/generative-ai": "^0.24.1",
-  "@openrouter/sdk": "^0.1.27",
-  "groq-sdk": "^0.37.0",
-  "express": "^4.18.2",
-  "mongoose": "^9.0.0",
-  "jsonwebtoken": "^9.0.2",
-  "cloudinary": "^2.8.0",
-  "multer": "^1.4.5-lts.1"
-}
-```
+Report reproducible issues in [GitHub Issues](https://github.com/PrashantTarbundiya/MakeChat/issues). Remove secrets, account details and private prompts from examples.
 
-### Frontend
-```json
-{
-  "react": "^19.2.0",
-  "react-router-dom": "^7.9.6",
-  "framer-motion": "^12.23.25",
-  "react-markdown": "^10.1.0",
-  "lucide-react": "^0.555.0"
-}
-```
+## License
 
-## 🎨 Features in Detail
-
-### Multi-Model AI Support
-Switch between different AI models seamlessly. The application supports:
-- Google Gemini Pro
-- OpenRouter models (GPT-4, Claude, Llama, etc.)
-- Groq models
-- HuggingFace models
-
-### File Processing
-Upload and process documents:
-- PDF files with text extraction
-- DOCX files with content parsing
-- Automatic cloud storage via Cloudinary
-
-### Real-Time Asset Generation
-The application features a secure, sandboxed Canvas and 3D Viewer capable of rendering:
-- **3D Models**: Using a God-Tier specialized prompt and Three.js framework to generate highly detailed and anatomically structured 3D scenes.
-- **Diagrams**: Native Mermaid.js integration for flowchart and architecture mapping.
-- **Interactive Maps**: Geographic visualizations rendered seamlessly via Leaflet.
-
-### User Memory System
-Personalized AI experience:
-- Store user preferences
-- Remember conversation context
-- Custom system prompts
-
-### Web Search Integration
-Enhanced responses with real-time web data using integrated search API.
-
-## 🔒 Security Features
-
-- JWT-based authentication
-- Password hashing with bcrypt
-- Protected API routes
-- Environment variable configuration
-- CORS enabled
-
-## 🚢 Deployment
-
-### Backend Deployment (Railway/Render/Heroku)
-1. Set environment variables
-2. Deploy from GitHub repository
-3. Update MongoDB connection string
-
-### Frontend Deployment (Vercel/Netlify)
-1. Build the project: `npm run build`
-2. Deploy `dist` folder
-3. Set environment variables
-4. Update API URL
-
-## 📝 Scripts
-
-### Backend
-```bash
-npm start       # Start production server
-npm run dev     # Start development server with hot reload
-```
-
-### Frontend
-```bash
-npm run dev     # Start development server
-npm run build   # Build for production
-npm run preview # Preview production build
-npm run lint    # Run ESLint
-```
-
-## 🤝 Contributing
-
-1. Fork the repository
-2. Create a feature branch (`git checkout -b feature/AmazingFeature`)
-3. Commit changes (`git commit -m 'Add AmazingFeature'`)
-4. Push to branch (`git push origin feature/AmazingFeature`)
-5. Open a Pull Request
-
-## 📄 License
-
-This project is open source and available under the MIT License.
-
-## 🐛 Troubleshooting
-
-### MongoDB Connection Issues
-- Verify MongoDB URI in `.env`
-- Check network access in MongoDB Atlas
-- Ensure IP whitelist is configured
-
-### API Key Errors
-- Verify all required API keys are set
-- Check API key validity and quotas
-- Ensure correct environment variable names
-
-### CORS Errors
-- Update CORS configuration in `server.js`
-- Verify frontend URL matches allowed origins
-
-## 📧 Support
-
-For issues and questions, please open an issue on GitHub.
-
----
-
-Built with ❤️ using React, Node.js, and AI
+MIT

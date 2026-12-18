@@ -1,10 +1,10 @@
-import React from 'react';
-import { motion as Motion, useScroll, useTransform } from 'framer-motion';
+import { motion as Motion, useScroll, useTransform, useReducedMotion } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
 import { MessageSquarePlus } from 'lucide-react';
 
 export const Hero = () => {
   const navigate = useNavigate();
+  const reduce = useReducedMotion();
   const { scrollY } = useScroll();
 
   // Parallax effects
@@ -14,7 +14,7 @@ export const Hero = () => {
   const scale = useTransform(scrollY, [0, 300], [1, 0.95]);
 
   return (
-    <section className="relative min-h-screen w-full flex items-center justify-center overflow-hidden pt-20">
+    <section className="relative min-h-[100svh] w-full flex items-center justify-center overflow-hidden pt-24 pb-10">
 
       {/* Background Glows */}
       <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[600px] bg-emerald-500/10 rounded-full blur-[120px] pointer-events-none" />
@@ -22,16 +22,16 @@ export const Hero = () => {
 
       <div className="relative z-20 container mx-auto px-4 flex flex-col items-center justify-center h-full">
 
-        {/* Versions / Tags */}
+        {/* Chat shortcuts */}
         <Motion.div
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.2 }}
-          className="absolute left-4 top-32 hidden md:block"
+          className="absolute left-6 top-1/3 hidden lg:block"
         >
           <div className="flex flex-col gap-1">
-            <span className="text-[10px] text-white/40 tracking-[0.2em]">PLATFORM VER</span>
-            <span className="text-xs text-white/80 font-mono">3.0.0_STABLE</span>
+            <span className="text-[10px] text-white/60 tracking-[0.2em]">CUSTOM SKILLS</span>
+            <span className="text-xs text-white/80 font-mono">/weekly-review</span>
           </div>
         </Motion.div>
 
@@ -39,26 +39,26 @@ export const Hero = () => {
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.2 }}
-          className="absolute right-4 top-32 hidden md:block text-right"
+          className="absolute right-6 top-1/3 hidden lg:block text-right"
         >
           <div className="flex flex-col gap-1">
-            <span className="text-[10px] text-white/40 tracking-[0.2em]">SYSTEM STATUS</span>
+            <span className="text-[10px] text-white/60 tracking-[0.2em]">CONNECTED APPS</span>
             <span className="text-xs text-emerald-400 font-mono flex items-center gap-2 justify-end">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              OPERATIONAL
+              @Sheets
             </span>
           </div>
         </Motion.div>
 
         {/* Central Graphic Container */}
-        <div className="relative w-full max-w-5xl aspect-square md:aspect-video flex items-center justify-center">
+        <div className="relative w-full max-w-5xl hero-orbit flex items-center justify-center">
 
           {/* The Ring */}
           <Motion.div
             style={{ scale, opacity: glowOpacity }}
-            animate={{ rotate: 360 }}
+            animate={reduce ? undefined : { rotate: 360 }}
             transition={{ duration: 40, repeat: Infinity, ease: "linear" }}
-            className="absolute w-[300px] h-[300px] md:w-[500px] md:h-[500px] rounded-full border border-white/5 shadow-[0_0_100px_rgba(16,185,129,0.2)]"
+            className="absolute size-[var(--orbit)] rounded-full border border-white/5 shadow-[0_0_100px_rgba(16,185,129,0.2)]"
           >
             {/* Orbital elements */}
             <div className="absolute top-0 left-1/2 -translate-x-1/2 -translate-y-1.5 w-3 h-3 bg-emerald-500/80 rounded-full shadow-[0_0_20px_#10b981]" />
@@ -69,28 +69,28 @@ export const Hero = () => {
           {/* Inner Ring */}
           <Motion.div
             style={{ scale, opacity: glowOpacity }}
-            animate={{ rotate: -360 }}
+            animate={reduce ? undefined : { rotate: -360 }}
             transition={{ duration: 30, repeat: Infinity, ease: "linear" }}
-            className="absolute w-[200px] h-[200px] md:w-[350px] md:h-[350px] rounded-full border border-dashed border-white/10"
+            className="absolute size-[calc(var(--orbit)*0.7)] rounded-full border border-dashed border-white/10"
           />
 
           {/* Main Title */}
           <h1 className="relative z-30 text-center flex flex-col items-center justify-center pointer-events-none select-none mix-blend-difference">
             <Motion.span
-              style={{ y: y1 }}
+              style={reduce ? undefined : { y: y1 }}
               initial={{ opacity: 0, scale: 0.8 }}
               animate={{ opacity: 1, scale: 1 }}
               transition={{ duration: 0.8, ease: "easeOut" }}
-              className="text-4xl md:text-8xl font-bold tracking-tighter text-transparent bg-clip-text bg-gradient-to-b from-white via-white to-white/40 leading-none mb-2 md:mb-6"
+              className="hero-title font-bold tracking-tighter text-transparent bg-clip-text bg-gradient-to-b from-white via-white to-white/40 leading-none mb-2 md:mb-4"
             >
               UNIFIED AI
             </Motion.span>
             <Motion.span
-              style={{ y: y2 }}
+              style={reduce ? undefined : { y: y2 }}
               initial={{ opacity: 0, scale: 0.8 }}
               animate={{ opacity: 1, scale: 1 }}
               transition={{ duration: 0.8, delay: 0.2, ease: "easeOut" }}
-              className="text-4xl md:text-8xl font-bold tracking-tighter text-transparent bg-clip-text bg-gradient-to-t from-white via-white to-white/40 leading-none"
+              className="hero-title font-bold tracking-tighter text-transparent bg-clip-text bg-gradient-to-t from-white via-white to-white/40 leading-none"
             >
               INTELLIGENCE
             </Motion.span>
@@ -102,9 +102,9 @@ export const Hero = () => {
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.6 }}
-          className="relative z-30 text-white/60 text-center max-w-lg mx-auto text-sm md:text-base leading-relaxed mt-[-40px] md:mt-[-100px]"
+          className="relative z-30 text-white/75 text-center max-w-xl mx-auto text-sm md:text-lg leading-relaxed mt-6 text-balance"
         >
-          Access GPT-4, Claude 3.5, Gemini, and DeepSeek in one powerful interface. The only chat platform you'll ever need.
+          Switch between AI models, connect your apps and run custom skills. Save charts, code and 3D scenes in your workspace.
         </Motion.p>
 
         {/* Mobile CTA Button */}
@@ -112,7 +112,7 @@ export const Hero = () => {
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.8 }}
-          className="relative z-30 mt-8 md:hidden"
+          className="relative z-30 mt-8 lg:hidden"
         >
           <button
             onClick={() => navigate('/chat')}
@@ -122,17 +122,10 @@ export const Hero = () => {
           </button>
         </Motion.div>
 
-        {/* Scroll Indicator */}
-        <Motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ delay: 1.5, duration: 1 }}
-          className="absolute bottom-10 left-1/2 -translate-x-1/2 flex flex-col items-center gap-2"
-        >
-          <span className="text-[10px] uppercase tracking-[0.2em] text-white/30">Explore The Future</span>
-          <div className="w-[1px] h-12 bg-gradient-to-b from-white/0 via-white/20 to-white/0" />
-        </Motion.div>
-
+        <a href="#apps" className="mt-8 hidden lg:flex flex-col items-center gap-2 text-[10px] uppercase tracking-[0.2em] text-white/60 hover:text-emerald-300 transition-colors">
+          Explore apps
+          <span className="w-px h-8 bg-gradient-to-b from-emerald-300/60 to-transparent" />
+        </a>
       </div>
     </section>
   );

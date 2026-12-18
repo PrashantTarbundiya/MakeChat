@@ -60,6 +60,7 @@ export function livePresentation(kind, content, progress = {}) {
   if (!content.trim()) return { kind: progress.kind || kind, stage };
   if (content.startsWith('Error:')) return { text: content };
   if (content.startsWith('<div class="media-container"')) return { kind, stage: 'received' };
+  if (stage === 'exporting') return { kind: 'file', stage, text: content.split('[FILE_DOWNLOAD:')[0] };
   if (content.includes('[FILE_GENERATING]'))
     return { kind: 'file', stage: 'exporting', text: content.split('[FILE_GENERATING]')[0] };
   if (kind === 'map' || progress.kind === 'map') {

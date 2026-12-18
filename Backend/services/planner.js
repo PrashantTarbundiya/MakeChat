@@ -1,6 +1,46 @@
 import { estimateTokens, modelBudget } from '../utils/contextBudget.js';
 import { request } from '../utils/ssrfGuard.js';
 
+// Only the model deciding which tool to call gets a longer deadline.
+const modelTimeout = model => model === 'nemotron-super' ? 90000 : 45000;
+
+export class PlannerError extends Error {
+  constructor(code) {
+    super(code);
+    this.code = code;
+  }
+}
+
+async function askPlanner(model, url, headers, body, signal) {
+  try {
+    const response = await request(url, {
+      method: 'POST', headers, body: JSON.stringify(body), signal,
+    }, modelTimeout(model));
+    if (!response?.error) return response;
+    throw Object.assign(new Error('Provider rejected request'), { status: Number(response.error.code) });
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (error.name === 'TimeoutError' || [408, 504].includes(error.status) ||
+        ['UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT'].includes(error.cause?.code))
+      throw new PlannerError('timeout');
+    if (error.status === 429) throw new PlannerError('rate_limit');
+    if ([401, 402, 403].includes(error.status)) throw new PlannerError('model_access');
+    if ([400, 422].includes(error.status)) throw new PlannerError('model_request');
+    throw new PlannerError('model_unavailable');
+  }
+}
+
+function parseToolCall(fn) {
+  try {
+    const args = typeof fn.arguments === 'string' ? JSON.parse(fn.arguments) : fn.arguments;
+    if (typeof fn.name !== 'string' || !args || Array.isArray(args) || typeof args !== 'object')
+      throw new Error('Invalid call');
+    return { name: fn.name, args };
+  } catch {
+    throw new PlannerError('invalid_call');
+  }
+}
+
 const media = new Set(['bytez-image', 'bytez-video', 'bytez-audio', 'bytez-music', 'flux-tts']);
 export const canPlan = (model) => !media.has(model);
 export function routeTools(tools, message) {
@@ -33,7 +73,7 @@ export async function planCall({ model, modelId, prompt, tools, results, signal 
     functions.push(fn);
     room -= cost;
   }
-  if (!functions.length) return null;
+  if (!functions.length) throw new PlannerError('planner_context');
   const headers = { 'content-type': 'application/json' };
   if (model === 'gemini-pro') {
     headers['x-goog-api-key'] = process.env.GEMINI_API;
@@ -47,11 +87,12 @@ export async function planCall({ model, modelId, prompt, tools, results, signal 
       contents: [{ role: 'user', parts: [{ text: user }] }],
       tools: [{ functionDeclarations: declarations }],
     };
-    const response = await request(
+    const response = await askPlanner(model,
       'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
-      { method: 'POST', headers, body: JSON.stringify(body), signal },
-    );
-    return response.candidates?.[0]?.content?.parts?.find((p) => p.functionCall)?.functionCall;
+      headers, body, signal);
+    const parts = response?.candidates?.[0]?.content?.parts;
+    if (!Array.isArray(parts)) throw new PlannerError('invalid_call');
+    return parts.find(p => p.functionCall)?.functionCall;
   }
   const nvidia = ['kimi-k3', 'muse-glimmer'].includes(model);
   const groq = model === 'groq';
@@ -65,6 +106,7 @@ export async function planCall({ model, modelId, prompt, tools, results, signal 
     : groq
       ? process.env.GROQ_API_KEY
       : process.env.OPENROUTER_API_KEY;
+  if (!key) throw new PlannerError('model_access');
   headers.authorization = 'Bearer ' + key;
   const body = {
     model: model === 'llm-council' ? 'openai/gpt-oss-120b' : modelId,
@@ -74,10 +116,16 @@ export async function planCall({ model, modelId, prompt, tools, results, signal 
     ],
     tools: functions.map((fn) => ({ type: 'function', function: fn })),
     tool_choice: 'auto',
+    // Keep Ultra for planning. A tool decision needs no user-facing reasoning.
+    ...(model === 'nemotron-super' ? { reasoning: { enabled: false } } : {}),
     ...(groq ? { max_completion_tokens: limit } : { max_tokens: limit }),
     stream: false,
   };
-  const response = await request(url, { method: 'POST', headers, body: JSON.stringify(body), signal });
-  const fn = response.choices?.[0]?.message?.tool_calls?.[0]?.function;
-  return fn ? { name: fn.name, args: JSON.parse(fn.arguments) } : null;
+  const response = await askPlanner(model, url, headers, body, signal);
+  const choice = response?.choices?.[0];
+  if (!choice?.message || ['length', 'error'].includes(choice.finish_reason))
+    throw new PlannerError('invalid_call');
+  const fn = choice.message.tool_calls?.[0]?.function;
+  if (!fn && choice.finish_reason === 'tool_calls') throw new PlannerError('invalid_call');
+  return fn ? parseToolCall(fn) : null;
 }

@@ -48,3 +48,16 @@ test('research extracts topic paragraphs while excluding scripts and navigation'
   assert.equal(await readArticle('https://example.test', 'solar', undefined, get), article);
   assert.equal(await readArticle('http://example.test', 'solar', undefined, get), '');
 });
+
+test('long drafts survive workflow review and the final save', async () => {
+  const draft = 'abc'.repeat(30000) + ' final paragraph';
+  const job = taskSchema.parse({ prompt: 'Review', steps: [{kind:'write'}, {kind:'review'}] });
+  let count = 0;
+  const result = await runSteps(job, () => {}, new AbortController().signal, {
+    generate: async (_, system, request) => {
+      if (count++) assert.ok(request.includes(draft));
+      return draft;
+    },
+  });
+  assert.equal(result.output, draft);
+});

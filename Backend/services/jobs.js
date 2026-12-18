@@ -6,7 +6,7 @@ import mongoose from 'mongoose';
 import { z } from 'zod';
 import { performWebSearch } from '../utils/webSearch.js';
 import { transform } from './transform.js';
-import { estimateTokens, excerpt } from '../utils/contextBudget.js';
+import { estimateTokens, excerpt, checkRequest, modelBudget, replyTokens } from '../utils/contextBudget.js';
 const { Schema } = mongoose;
 export const taskSchema = z.object({
   prompt: z.string().trim().min(1).max(6000),
@@ -46,7 +46,13 @@ const models = {
   nemotron: 'nvidia/nemotron-3-ultra-550b-a55b:free',
   deepseek: 'deepseek/deepseek-v4-flash-0731:free',
 };
+const stepBudget = model => modelBudget(model === 'deepseek' ? 'deepseek-v4' : 'nemotron-super');
+
 async function generate(model, system, request, signal) {
+  const messages = [
+    { role: 'system', content: system },
+    { role: 'user', content: request },
+  ];
   if (!process.env.OPENROUTER_API_KEY) throw Error('Model unavailable');
   const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
     method: 'POST',
@@ -57,17 +63,14 @@ async function generate(model, system, request, signal) {
     },
     body: JSON.stringify({
       model: models[model],
-      messages: [
-        { role: 'system', content: system },
-        { role: 'user', content: request },
-      ],
-      max_tokens: 3500,
+      messages,
+      max_tokens: replyTokens(stepBudget(model), messages),
     }),
   });
   if (!response.ok) throw Error('Model unavailable');
   const result = (await response.json()).choices?.[0]?.message?.content;
   if (!result?.trim()) throw Error('Empty response');
-  return result.slice(0, 32000);
+  return result;
 }
 
 export async function readArticle(url, query, signal, get = guardedFetch) {
@@ -165,31 +168,22 @@ export async function runSteps(
         (sources.length
           ? 'Use only supplied evidence. Cite [1], [2] etc. Identify uncertainty and gaps. Never invent URLs.'
           : '');
-      const request =
-        'Task: ' +
-        job.prompt +
-        '\nInstructions: ' +
-        step.instruction +
-        '\nPrior step: ' +
-        (job.steps[index - 1]?.kind === 'search' ? '' : excerpt(output, 4000)) +
-        '\nEvidence: ' +
-        sources
-          .map(
-            (s, i) =>
-              '[' +
-              (i + 1) +
-              '] ' +
-              (s.read ? 'Page' : 'Snippet') +
-              ' ' +
-              excerpt(s.title + ' ' + s.snippet, Math.floor(4200 / sources.length)),
-          )
-          .join('\n');
+      const prompt = 'Task: ' + job.prompt + '\nInstructions: ' + step.instruction;
+      const prior = job.steps[index - 1]?.kind === 'search' ? '' : output;
+      const header = prompt + '\nPrior step: \nEvidence: ';
+      const room = checkRequest(stepBudget(step.model).input, system, header);
+      const evidence = sources.map((s, i) =>
+        '[' + (i + 1) + '] ' + (s.read ? 'Page' : 'Snippet') + ' ' + s.title + ' ' + s.snippet
+      ).join('\n');
+      const selected = excerpt(evidence, prior ? Math.floor(room / 3) : room);
+      const request = prompt + '\nPrior step: ' + excerpt(prior, room - estimateTokens(selected)) +
+        '\nEvidence: ' + selected;
       output = await services.generate(step.model, system, request, signal);
       tokens += estimateTokens(system + request) + estimateTokens(output);
     }
   }
   return {
-    output: output.slice(0, 60000),
+    output,
     sources: sources.map(({ title, url, read }) => ({ title, url, read: !!read })),
     tokens,
   };

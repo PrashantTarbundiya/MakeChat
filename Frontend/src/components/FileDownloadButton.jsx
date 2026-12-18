@@ -1,4 +1,5 @@
 import React from 'react';
+import { fileBlob, saveBlob } from '../utils/replyFiles.js';
 import { Download, FileText, FileSpreadsheet, FileCode, File, Image, Archive, FileJson, Code2, Database, Settings } from 'lucide-react';
 
 const FileIcon = ({ type = '' }) => {
@@ -54,164 +55,36 @@ const FileIcon = ({ type = '' }) => {
   return <File className="w-4 h-4 text-gray-400" />;
 };
 
-export const FileDownloadButton = ({ filename, type = 'text/plain', content, url, size, description }) => {
+export const FileDownloadButton = ({ filename, type = 'text/plain', content, url, size, description, source }) => {
   const [downloading, setDownloading] = React.useState(false);
-  const downloadTimeoutRef = React.useRef(null);
+  const [error, setError] = React.useState('');
+  const extension = filename?.split('.').pop()?.toUpperCase() || 'FILE';
 
-  // Cleanup on unmount
-  React.useEffect(() => {
-    return () => {
-      if (downloadTimeoutRef.current) {
-        clearTimeout(downloadTimeoutRef.current);
-      }
-    };
-  }, []);
-
-  const handleAction = async (e, forceDownload = false) => {
-    e.stopPropagation();
-
-    // Prevent multiple simultaneous downloads
-    if (downloading) {
-      console.warn('Download already in progress');
-      return;
-    }
-
+  async function handleAction(event, forceDownload = false) {
+    event.stopPropagation();
+    if (downloading) return;
+    setError('');
+    setDownloading(true);
     try {
-      setDownloading(true);
-
-      let blobUrlToOpen = null;
-      // Ensure type is always a string before processing
-      let safeType = typeof type === 'string' ? type : (type || 'text/plain').toString();
-      if (!safeType && typeof content === 'string' && content.startsWith('data:')) {
-        try {
-          const mimeMatch = content.split(';')[0].split(':')[1];
-          safeType = mimeMatch || 'text/plain';
-        } catch {
-          safeType = 'text/plain';
-        }
-      }
-      const parsedType = (safeType || 'text/plain').toLowerCase();
-      const isPreviewable = parsedType.includes('pdf') || parsedType.includes('image') || parsedType.includes('text') || parsedType.includes('json');
-
-      if (url) {
-        if (url.startsWith('data:')) {
-          // It's a Data URI! Parse it locally
-          try {
-            const arr = url.split(',');
-            const mime = arr[0].match(/:(.*?);/)[1];
-            const bstr = atob(arr[1]);
-            let n = bstr.length;
-            const u8arr = new Uint8Array(n);
-            while (n--) {
-              u8arr[n] = bstr.charCodeAt(n);
-            }
-            const blob = new Blob([u8arr], { type: mime || type });
-            blobUrlToOpen = URL.createObjectURL(blob);
-          } catch (e) {
-            console.error('Failed to parse data URL locally:', e);
-            if (forceDownload || !isPreviewable) {
-              const a = document.createElement('a');
-              a.href = url;
-              a.download = filename || 'download';
-              a.click();
-              return;
-            } else {
-              window.open(url, '_blank');
-              return;
-            }
-          }
-        } else {
-          let fetchUrl = url;
-          try {
-            // Fix hardcoded localhost or relative paths from old DB footprints or proxy mismatches
-            if (url.includes('/api/upload/download/')) {
-              const fileId = url.split('/api/upload/download/')[1].split(/[?#]/)[0];
-              fetchUrl = `${import.meta.env.VITE_API_URL}/api/upload/download/${fileId}`;
-            } else if (url.includes('res.cloudinary.com')) {
-              // Route Cloudinary URLs through backend proxy to avoid 401 errors
-              fetchUrl = `${import.meta.env.VITE_API_URL}/api/upload/proxy?url=${encodeURIComponent(url)}`;
-            }
-
-            const response = await fetch(fetchUrl);
-            if (!response.ok) throw new Error(`Fetch failed with status: ${response.status}`);
-            const blob = await response.blob();
-            blobUrlToOpen = URL.createObjectURL(blob);
-          } catch (fetchErr) {
-            console.error('Blob fetch failed, falling back:', fetchErr);
-            if (forceDownload || !isPreviewable) {
-              const a = document.createElement('a');
-              a.href = fetchUrl;
-              a.download = filename || 'download';
-              a.click();
-            } else {
-              window.open(fetchUrl, '_blank');
-            }
-            return;
-          }
-        }
-      } else {
-        // If content provided (string or base64), create blob
-        let blob;
-        if (typeof content === 'string') {
-          if (content.startsWith('data:')) {
-            const response = await fetch(content);
-            blob = await response.blob();
-          } else {
-            const isBinaryType = type.includes('image') || type.includes('pdf') || type.includes('zip') || type.includes('octet-stream');
-            const looksLikeBase64 = /^[A-Za-z0-9+/]+={0,2}$/.test(content) && content.length % 4 === 0 && !content.includes(' ');
-
-            if (isBinaryType && looksLikeBase64) {
-              try {
-                const binary = atob(content);
-                const bytes = new Uint8Array(binary.length);
-                for (let i = 0; i < binary.length; i++) {
-                  bytes[i] = binary.charCodeAt(i);
-                }
-                blob = new Blob([bytes], { type });
-              } catch {
-                blob = new Blob([content], { type });
-              }
-            } else {
-              blob = new Blob([content], { type });
-            }
-          }
-        } else if (content instanceof Blob) {
-          blob = content;
-        } else if (content instanceof ArrayBuffer) {
-          blob = new Blob([content], { type });
-        } else {
-          console.error('Unsupported content type for download');
+      const blob = await fileBlob({ filename, type, url, size, content, source });
+      if (!forceDownload && /^(application\/pdf|image\/(png|jpeg|webp|gif))$/i.test(blob.type)) {
+        const preview = URL.createObjectURL(blob);
+        const tab = window.open('about:blank', '_blank');
+        if (tab) {
+          tab.opener = null;
+          tab.location.replace(preview);
+          setTimeout(() => URL.revokeObjectURL(preview), 60000);
           return;
         }
-        blobUrlToOpen = URL.createObjectURL(blob);
+        URL.revokeObjectURL(preview);
       }
-
-      // We have the blob URL, now route to either Preview or Download
-      if (blobUrlToOpen) {
-        if (forceDownload || !isPreviewable) {
-          const a = document.createElement('a');
-          a.href = blobUrlToOpen;
-          a.download = filename || 'download';
-          document.body.appendChild(a);
-          a.click();
-          document.body.removeChild(a);
-        } else {
-          // Open in new tab
-          window.open(blobUrlToOpen, '_blank');
-        }
-        // Give the browser a moment to process the file before revoking (especially important for preview tabs)
-        setTimeout(() => URL.revokeObjectURL(blobUrlToOpen), 5000);
-      }
-
-    } catch (e) {
-      console.error('Error handling file:', e);
+      saveBlob(blob, filename);
+    } catch (err) {
+      setError(err.message || 'Download failed. Please retry.');
     } finally {
-      // Use timeout to ensure UI updates properly
-      downloadTimeoutRef.current = setTimeout(() => {
-        setDownloading(false);
-      }, 300);
+      setDownloading(false);
     }
-  };
+  }
 
   const formatSize = (bytes) => {
     if (!bytes) return '';
@@ -223,9 +96,15 @@ export const FileDownloadButton = ({ filename, type = 'text/plain', content, url
   return (
     <div
       onClick={(e) => handleAction(e, false)}
+      onKeyDown={e => {
+        if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+          e.preventDefault();
+          handleAction(e);
+        }
+      }}
       role="button"
       tabIndex={0}
-      className="group relative flex items-center gap-3 w-full sm:w-fit min-w-[280px] max-w-full sm:max-w-[480px] p-[2px] rounded-[24px] overflow-hidden transition-all duration-500 hover:-translate-y-1 cursor-pointer shadow-[0_8px_30px_rgb(0,0,0,0.4)] border border-black/50 hover:shadow-2xl hover:shadow-blue-900/40 z-0 isolate bg-black/40 backdrop-blur-xl"
+      className="group relative flex items-center gap-3 w-full sm:w-fit min-w-0 max-w-full sm:max-w-[480px] p-[2px] rounded-[24px] overflow-hidden transition-all duration-500 hover:-translate-y-1 cursor-pointer shadow-[0_8px_30px_rgb(0,0,0,0.4)] border border-black/50 hover:shadow-2xl hover:shadow-blue-900/40 z-0 isolate bg-black/40 backdrop-blur-xl"
       title={`Open ${filename}`}
     >
       {/* Animated gradient border background (hidden by default, glowing on hover) */}
@@ -245,11 +124,12 @@ export const FileDownloadButton = ({ filename, type = 'text/plain', content, url
           <div className="text-[14px] font-semibold text-gray-100 break-words leading-tight group-hover:text-transparent group-hover:bg-clip-text group-hover:bg-gradient-to-r group-hover:from-blue-200 group-hover:to-purple-200 transition-all duration-300 block">
             {filename || 'File'}
           </div>
+          {error && <span role="alert" className="text-xs text-red-300">{error}</span>}
           {description && (
             <div className="text-[12px] text-gray-400 break-words leading-snug tracking-wide block">{description}</div>
           )}
           <div className="flex flex-wrap items-center gap-2 text-[10px] text-gray-300 font-medium mt-0.5">
-            <span className="uppercase tracking-wider px-2 py-[2px] rounded border border-white/5 bg-white/5 shadow-sm">{typeof type === 'string' ? type.split('/')[1] || 'FILE' : 'FILE'}</span>
+            <span className="uppercase tracking-wider px-2 py-[2px] rounded border border-white/5 bg-white/5 shadow-sm">{extension}</span>
             {size && <span className="opacity-80 flex items-center gap-1.5"><div className="w-[4px] h-[4px] rounded-full bg-gray-500"></div>{formatSize(size)}</span>}
           </div>
         </div>

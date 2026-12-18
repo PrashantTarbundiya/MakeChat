@@ -10,6 +10,8 @@ import { Copy, Check, X, Maximize2, ZoomIn, ZoomOut, Download, Maximize, Sun, Mo
 import { createContext, useContext, useState, useEffect, useMemo, useCallback, useRef, lazy, Suspense } from 'react';
 import { motion as Motion, AnimatePresence } from 'framer-motion';
 import { parseMap } from '../utils/mapReply.js';
+import { normalizeMath } from '../utils/answerMath.js';
+import { answerText } from '../utils/replyFiles.js';
 import { FileDownloadButton } from './FileDownloadButton';
 import { BentoDashboard } from './BentoDashboard';
 
@@ -538,7 +540,7 @@ function MarkdownCode({ node, inline, className, children, ...props }) {
   }
   const codeString = String(children).replace(/\n$/, '');
   // remark-math annotates actual math nodes, so dollar amounts and plain code don't load KaTeX.
-  if (match && /^(math|latex)$/i.test(match[1])) {
+  if (match && /^(math|latex|tex|katex)$/i.test(match[1])) {
     return (
       <Suspense fallback={<code>{codeString}</code>}>
         <MathBlock math={codeString} inline={className.includes('math-inline')} />
@@ -824,12 +826,7 @@ export const MessageBubble = ({ content, role, onSendMessage, streaming = false 
   const { thinking, webSearch, canvas, videos, knowledgeGraph, answer } = parseReasoningResponse(content);
   const rawMap = useMemo(() => role === 'assistant' && !streaming ? parseMap(answer) : null, [role, streaming, answer]);
   const downloads = parseDownloadBlocks(answer);
-  let cleanedAnswer = answer.replace(/\[FILE_GENERATING\]/g, '').replace(/\[(?:[A-Z_]*)?DOWNLOAD:\s*\{[\s\S]*?\}\s*\]/gi, '').replace(/\[(?:[A-Z_]+)?DOWNLOAD:[^\]]+\]/gi, '').trim();
-  
-  // Pre-process math blocks because AI often outputs \[ \] or \( \) instead of $$ and $
-  if (!cleanedAnswer.includes('```')) cleanedAnswer = cleanedAnswer
-    .replace(/\\\[([\s\S]*?)\\\]/g, '$$$$$1$$$$')
-    .replace(/\\\(([\s\S]*?)\\\)/g, '$$$1$$');
+  const cleanedAnswer = normalizeMath(answerText(answer));
 
   const handleCopyCode = (code, index) => {
     navigator.clipboard.writeText(code);
@@ -1055,11 +1052,16 @@ export const MessageBubble = ({ content, role, onSendMessage, streaming = false 
         </CodeActions.Provider>
       )}
 
+      {role === 'assistant' && /\[Could not save the \S+ file\. Use Download on this answer to export it again\.\]$/.test(answer.trim()) && (
+        <p role="alert" className="mt-3 text-sm text-amber-300">
+          The file could not be saved. Use Download below to export this answer again.
+        </p>
+      )}
       {/* File downloads at the bottom of the chat bubble */}
       {downloads.length > 0 && downloads.map((file, idx) => {
         let dataAttr = '';
         if (file.content) {
-          dataAttr = encodeURIComponent(file.content);
+          dataAttr = file.content;
         } else if (file.data || file.base64) {
           dataAttr = `data:${file.type || 'application/octet-stream'};base64,${file.data || file.base64}`;
         }
@@ -1071,6 +1073,8 @@ export const MessageBubble = ({ content, role, onSendMessage, streaming = false 
               filename={file.filename || 'download'}
               type={file.type || 'application/octet-stream'}
               content={dataAttr}
+              size={file.size}
+              source={role === 'assistant' ? answerText(answer) : undefined}
               url={isUrl ? file.url : null}
               description={file.description || 'Download file'}
             />

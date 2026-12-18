@@ -19,25 +19,29 @@ export function promptFor(text, requestedMode) {
 // Keep the transcript and its edit versions untouched for saving and display.
 export function modelHistory(messages, end = messages.length, onOmitted) {
   const rows = [];
-  let remaining = 128 * 1024 - 2;
-  for (let i = end - 1; i >= 0 && rows.length < 64; i--) {
+  // Bound the multipart field in UTF-8 bytes. The server selects turns by model.
+  const encoder = new TextEncoder();
+  let remaining = 4 * 1024 * 1024 - 2;
+  for (let i = end - 1; i >= 0 && rows.length < 8192; i--) {
     const { role, content } = messages[i];
     if (!['assistant', 'user'].includes(role) || typeof content !== 'string') continue;
     const text = content.includes('data:') ? content.replace(/data:[\w.+/-]+;base64,[\w+/=]+/gi, '[media]') : content;
     // Leave room for the question paired with a very long answer.
-    let size = 32 * 1024;
+    let size = Math.min(remaining, text.length);
+    let bytes;
     let row;
     do {
       const part = text.length > size
         ? text.slice(0, size / 2).replace(/[\uD800-\uDBFF]$/, '') + '\n[… omitted …]\n'
-          + text.slice(-size / 2).replace(/^[\uDC00-\uDFFF]/, '')
+          + text.slice(text.length - Math.floor(size / 2)).replace(/^[\uDC00-\uDFFF]/, '')
         : text;
       row = JSON.stringify({ role, content: part });
-      size /= 2;
-    } while (row.length > 60 * 1024);
-    if (row.length + 1 > remaining) break;
+      bytes = encoder.encode(row).length + 1;
+      size = Math.floor(size / 2);
+    } while (!rows.length && bytes > remaining - 1024 && size > 0);
+    if (bytes > remaining) break;
     rows.push(row);
-    remaining -= row.length + 1;
+    remaining -= bytes;
   }
   if (onOmitted && rows.length < end) {
     const stop = end - rows.length;
@@ -142,6 +146,7 @@ export function createGeneration(model, mode, messages, prompt = '') {
   let calls = [];
   let usage;
   let progress;
+  let retryConnector = false;
   let snapshot = reply.snapshot();
   let timer;
   const publish = () => {
@@ -157,6 +162,7 @@ export function createGeneration(model, mode, messages, prompt = '') {
     },
     getSnapshot: () => snapshot,
     push(event) {
+      if (event.retryConnector === true) retryConnector = true;
       if (event.progress) progress = event.progress;
       if (event.contextUsage) usage = event.contextUsage;
 
@@ -182,13 +188,13 @@ export function createGeneration(model, mode, messages, prompt = '') {
       this.phase = next;
       if (next === 'streaming') return;
       clearTimeout(timer);
-      return { ...reply.snapshot(true),usage,toolCalls:calls,thinkingMs:thinkingMs ?? Math.max(1,Date.now()-startedAt) };
+      return { ...reply.snapshot(true),usage,retryConnector,toolCalls:calls,thinkingMs:thinkingMs ?? Math.max(1,Date.now()-startedAt) };
     }
   };
 }
 
 export function finishReply(run, outcome, previous) {
-  const { content, thinking, toolCalls, usage, thinkingMs } = run.transition(outcome);
+  const { content, thinking, toolCalls, usage, thinkingMs, retryConnector } = run.transition(outcome);
   if (toolCalls.some(c=>c.status==='pending')) return {
     role:'assistant', model:run.model, mode:run.mode, content:'Waiting for approval', toolCalls
   };
@@ -197,6 +203,7 @@ export function finishReply(run, outcome, previous) {
   const versions = previous?.versions?.length ? previous.versions : previous ? [previous.content] : [];
   return {
     role: 'assistant', content: text, model: usage?.model || run.model, mode: run.mode, ...(usage && {usage}),
+    ...(retryConnector && outcome === 'completed' && !toolCalls.length && { retryConnector: true }),
     ...(toolCalls.length && {toolCalls}), thinking: thinking || undefined, ...(thinking && { thinkingMs }), versions: [...versions, text], currentVersion: versions.length
   };
 }

@@ -1,4 +1,6 @@
 import express from 'express';
+import { authenticate } from '../middleware/auth.js';
+import { generateFileBuffer } from '../utils/fileGenerator.js';
 import multer from 'multer';
 import { uploadToCloudinary } from '../utils/uploadToCloudinary.js';
 
@@ -56,6 +58,21 @@ router.post('/delete', async (req, res) => {
   }
 });
 
+// Rebuild from the saved answer without calling an LLM or storing a second file.
+router.post('/export', authenticate, async (req, res) => {
+  const { content, format } = req.body ?? {};
+  if (!['docx', 'pdf'].includes(format) || typeof content !== 'string' || !content.trim())
+    return res.status(400).json({ error: 'Choose PDF or DOCX and a non-empty answer.' });
+  if (Buffer.byteLength(content) > 4 * 1024 * 1024) return res.sendStatus(413);
+  try {
+    const { buffer, mimetype } = await generateFileBuffer(content, format);
+    res.set('Cache-Control', 'private, no-store').attachment('MakeChat.' + format).type(mimetype).send(buffer);
+  } catch (error) {
+    console.error('Document export failed:', error.message);
+    res.status(500).json({ error: 'Could not export this document. Try another format.' });
+  }
+});
+
 // Store a file in MongoDB and return a download URL
 router.post('/store-download', async (req, res) => {
   try {
@@ -85,44 +102,15 @@ router.post('/store-download', async (req, res) => {
 // Serve a file from MongoDB by ID
 router.get('/download/:id', async (req, res) => {
   try {
-    console.log(`[DOWNLOAD] Request for file ID: ${req.params.id}`);
+    if (!/^[a-f0-9]{24}$/i.test(req.params.id)) return res.sendStatus(400);
     const FileDownload = (await import('../models/FileDownload.js')).default;
     const file = await FileDownload.findById(req.params.id);
-    
-    if (!file) {
-      console.warn(`[DOWNLOAD] File not found: ${req.params.id}`);
-      return res.status(404).json({ error: 'File not found or expired' });
-    }
-
-    console.log(`[DOWNLOAD] Found file: ${file.filename} (${file.size} bytes) - mime: ${file.mimetype}`);
-    
-    // Validate base64 data
-    if (!file.data || typeof file.data !== 'string') {
-      console.error(`[DOWNLOAD] Invalid file data for ${file._id}: data is ${typeof file.data}`);
-      return res.status(500).json({ error: 'Invalid file data in database' });
-    }
-
-    try {
-      const buffer = Buffer.from(file.data, 'base64');
-      console.log(`[DOWNLOAD] Buffer decoded: ${buffer.length} bytes (original: ${file.size})`);
-      
-      if (buffer.length === 0) {
-        console.error(`[DOWNLOAD] Empty buffer after decoding for ${file.filename}`);
-        return res.status(500).json({ error: 'Empty file buffer' });
-      }
-
-      // Set headers
-      res.setHeader('Content-Type', file.mimetype || 'application/octet-stream');
-      res.setHeader('Content-Disposition', `attachment; filename="${file.filename}"`);
-      res.setHeader('Content-Length', buffer.length);
-      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-      
-      console.log(`[DOWNLOAD] Sending file: ${file.filename}`);
-      res.send(buffer);
-    } catch (bufferError) {
-      console.error(`[DOWNLOAD] Buffer conversion error for ${file.filename}:`, bufferError.message);
-      return res.status(500).json({ error: 'Failed to decode file data' });
-    }
+    if (!file) return res.status(404).json({ error: 'File not found or expired' });
+    const bytes = file.binary ? Buffer.from(file.binary) : Buffer.from(file.data || '', 'base64');
+    if (!bytes.length || (file.size && file.size !== bytes.length))
+      return res.status(422).json({ error: 'File is incomplete.' });
+    res.set('Cache-Control', 'private, no-store').set('X-Content-Type-Options', 'nosniff')
+      .attachment(file.filename).type(file.mimetype || 'application/octet-stream').send(bytes);
   } catch (error) {
     console.error('[DOWNLOAD] Error:', error.message, error.stack);
     res.status(500).json({ error: 'Download failed' });

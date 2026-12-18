@@ -1,11 +1,10 @@
 import { expireSession } from '../utils/session';
 import { useState, useEffect, useMemo } from 'react';
-import { Menu, X, Plus, MessageSquare, LayoutGrid, Trash2, Edit2, Share2, MoreVertical, Search, Sparkles, Download } from 'lucide-react';
+import { Menu, X, Plus, MessageSquare, LayoutGrid, Trash2, Edit2, Share2, MoreVertical, Search, Sparkles } from 'lucide-react';
 import { motion as Motion, AnimatePresence } from 'framer-motion';
 import { ModelsModal } from './ModelsModal';
 import { fetchWithRetry } from '../utils/apiFetch';
 import { useChatHistory } from './useChatHistory';
-import { usePwaInstall } from '../utils/pwa';
 import toast from 'react-hot-toast';
 
 // ─── Time-bucket helpers ──────────────────────────────────────────────────────
@@ -60,7 +59,6 @@ export const Sidebar = ({ user, onNewChat, onDeleted, onSelectChat, currentChatI
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [modelsOpen, setModelsOpen] = useState(false);
-  const { canInstall, installApp } = usePwaInstall();
 
   const query = searchQuery.trim();
   const { chats, change, status, reload, more } = useChatHistory(user?.id, query, refreshTrigger);
@@ -179,15 +177,6 @@ export const Sidebar = ({ user, onNewChat, onDeleted, onSelectChat, currentChatI
           {onExtensions && <button onClick={onExtensions} className="ext-entry flex w-full items-center gap-2 rounded-lg bg-white/5 px-3 sm:px-4 py-2 text-sm">
             <LayoutGrid className="w-4 h-4 sm:w-5 sm:h-5"/> Apps
           </button>}
-          {canInstall && (
-            <button
-              type="button"
-              onClick={installApp}
-              className="flex w-full items-center gap-2 rounded-lg bg-emerald-500/10 border border-emerald-500/20 hover:bg-emerald-500/20 text-emerald-300 px-3 sm:px-4 py-2 text-sm transition-colors"
-            >
-              <Download className="w-4 h-4 sm:w-5 sm:h-5" /> Install App
-            </button>
-          )}
         </div>
 
         {/* ── Chat list with time categories ── */}

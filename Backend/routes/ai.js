@@ -4,6 +4,7 @@ import { retrieve } from '../services/recall.js';
 import { estimateTokens } from '../utils/contextBudget.js';
 import { optionalAuthenticate } from '../middleware/optionalAuth.js';
 import { authenticate } from '../middleware/auth.js';
+import { extensionFailure } from '../services/extensionFailure.js';
 import { runExtensions, claimApproval } from '../services/toolRunner.js';
 import { relayCompletion } from '../utils/providerStream.js';
 import express from 'express';
@@ -16,7 +17,7 @@ import mammoth from 'mammoth';
 import { createRequire } from 'module';
 import dotenv from 'dotenv';
 import { buildPrompt, promptMode } from '../config/systemPrompt.js';
-import { buildMessages, checkRequest, ContextLimitError, geminiRequest, modelBudget, parseHistory } from '../utils/contextBudget.js';
+import { buildMessages, checkRequest, ContextLimitError, geminiRequest, modelBudget, messageTokens, replyTokens, parseHistory } from '../utils/contextBudget.js';
 import { performWebSearch } from '../utils/webSearch.js';
 import { generateFileBuffer } from '../utils/fileGenerator.js';
 
@@ -26,7 +27,7 @@ const pdfParse = require('pdf-parse');
 dotenv.config();
 
 const router = express.Router();
-const upload = multer({ storage: multer.memoryStorage() });
+const upload = multer({ storage: multer.memoryStorage(), limits: { fieldSize: 4 * 1024 * 1024 } });
 const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
 const genAI = new GoogleGenAI({ apiKey: process.env.GEMINI_API });
 const openrouter = new OpenRouter({ apiKey: process.env.OPENROUTER_API_KEY });
@@ -39,7 +40,7 @@ const MODELS = {
   'gemini-pro': 'gemini-pro',
 
   'qwen-32b': 'qwen/qwen3-32b',
-  'claude-opus': 'anthropic/claude-opus-4-5',
+  'claude-opus': 'anthropic/claude-opus-4.5',
   'llm-council': 'council',
   'bytez-image': 'stabilityai/stable-diffusion-xl-base-1.0',
   'bytez-video': 'ali-vilab/text-to-video-ms-1.7b',
@@ -68,14 +69,15 @@ async function generate(req, res) {
   const { signal } = controller;
   res.once('close', () => controller.abort());
   try {
-    const { message, model = 'nemotron-super', history, chatId } = req.body;
+    const { message, model: requestedModel = 'nemotron-super', history, chatId } = req.body;
+    const model = requestedModel === 'mode-3d' ? 'nemotron-super' : requestedModel;
     const userId = req.userId || 'guest';
     if (typeof message !== 'string' || typeof model !== 'string' ||
         (chatId && (typeof chatId !== 'string' || !/^[a-f0-9]{24}$/.test(chatId)))) return res.sendStatus(400);
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control','no-cache, no-transform');
     res.setHeader('Connection','keep-alive');
-    if(!Object.hasOwn(MODELS,model) && model!=='mode-3d')return res.sendStatus(400);
+    if(!Object.hasOwn(MODELS,model))return res.sendStatus(400);
     const temporary = req.body.temporary === '1';
     if (temporary && (chatId || req.continuation)) return res.sendStatus(400);
     let project;
@@ -88,10 +90,11 @@ async function generate(req, res) {
         if(!project) throw new Error('Project access has ended.');
       }
     }
-    const mode = promptMode(message, model);
+    const mode = promptMode(message, requestedModel);
     const media = ['bytez-image', 'bytez-video', 'flux-tts'].includes(model);
     const hasImage = req.files?.[0]?.mimetype.startsWith('image/') && model !== 'groq';
-    const { input: modelInput, output } = modelBudget(model, hasImage);
+    const budget = modelBudget(model, hasImage);
+    const modelInput = budget.input;
     // All council stages must fit the smallest participant, including synthesis.
     const input = model === 'llm-council'
       ? Math.min(modelInput, ...[...COUNCIL_MODELS, 'nemotron-super'].map(id => modelBudget(id, hasImage).input))
@@ -102,7 +105,7 @@ async function generate(req, res) {
       try {
         const Chat = (await import('../models/Chat.js')).default;
         const chat = await Chat.findOne({ _id: chatId, userId })
-          .select({ messages: { $slice: -64 } }).lean();
+          .select({ messages: { $slice: -8192 } }).lean();
         previous = parseHistory(chat?.messages);
       } catch (e) {
         console.error('Failed to load chat history:', e);
@@ -111,29 +114,30 @@ async function generate(req, res) {
 
     // Detect file generation request — comprehensive multi-pattern detection
     const FILE_TYPES_PATTERN = '(pdf|docx|txt|csv|tsv|json|xml|yaml|yml|md|markdown|sql|jsonl|ndjson|toml|ini|properties|svg|html|html5|xhtml|astro|jsx|tsx|py|python|js|javascript|ts|typescript|cpp|java|cs|csharp|go|golang|rust|shell|bash|sh|ruby|php|dockerfile|makefile|gradle|maven|pom|dart|kotlin|swift|groovy|latex|tex|r|matlab|css|scss|less|gql|graphql|env|gitignore)';
-    const lowerMessage = message.toLowerCase();
+    const filePrompt = message.trim().replace(/^\[(?:Think|Search):\s*/i, '')
+      .replace(/\bdoxc\b|\bword\s+(?:file|document|doc)\b/gi, 'docx');
 
     let fileGenMatch = null;
     // Skip fuzzy detection for question-like messages (only allow explicit patterns)
     const isQuestion = /^(what|how|why|when|where|who|is|are|does|do|can|could|explain|tell me about|describe|compare)\b/i.test(message.trim());
 
     // Pattern 1: Explicit [File:xxx] prefix — always checked
-    fileGenMatch = fileGenMatch || message.match(/^\[File:([\w.]+)\]/i);
+    fileGenMatch = fileGenMatch || filePrompt.match(new RegExp(`^\\[File:\\.?${FILE_TYPES_PATTERN}\\]`, 'i'));
     // Pattern 2: "verb ... filetype" — provide pdf, generate a pdf, give me pdf, etc.
-    fileGenMatch = fileGenMatch || message.match(new RegExp(`(?:provide|give|create|generate|make|return|output|save|export|send|write|build|prepare|compile|produce|render|convert|download|get).*?\\b${FILE_TYPES_PATTERN}\\b`, 'i'));
+    fileGenMatch = fileGenMatch || filePrompt.match(new RegExp(`(?:provide|give|create|generate|make|return|output|save|export|send|write|build|prepare|compile|produce|render|convert|download|get).*?\\b${FILE_TYPES_PATTERN}\\b`, 'i'));
     // Patterns 3-8: Fuzzy detection — skip for question-like messages to avoid false positives
     if (!fileGenMatch && !isQuestion) {
       // Pattern 3: "i need/want pdf" / "i need a pdf" / "i need pdf here"
-      fileGenMatch = fileGenMatch || message.match(new RegExp(`(?:i\\s+(?:need|want|require)(?:\\s+(?:a|an|the|this|that))?\\s+)${FILE_TYPES_PATTERN}\\b`, 'i'));
+      fileGenMatch = fileGenMatch || filePrompt.match(new RegExp(`(?:i\\s+(?:need|want|require)(?:\\s+(?:a|an|the|this|that))?\\s+)${FILE_TYPES_PATTERN}\\b`, 'i'));
       // Pattern 4: "filetype for ..." / "pdf for hello world"
-      fileGenMatch = fileGenMatch || message.match(new RegExp(`^\\s*${FILE_TYPES_PATTERN}\\s+(?:for|of|about|on|regarding|containing|with)\\b`, 'i'));
+      fileGenMatch = fileGenMatch || filePrompt.match(new RegExp(`^\\s*${FILE_TYPES_PATTERN}\\s+(?:for|of|about|on|regarding|containing|with)\\b`, 'i'));
       // Pattern 5: "as pdf" / "in pdf" / "to pdf" / "into pdf" / "as a pdf"
-      fileGenMatch = fileGenMatch || message.match(new RegExp(`(?:as|in|to|into)\\s+(?:a\\s+)?${FILE_TYPES_PATTERN}(?:\\s+(?:file|format|document))?\\b`, 'i'));
+      fileGenMatch = fileGenMatch || filePrompt.match(new RegExp(`(?:as|in|to|into)\\s+(?:a\\s+)?${FILE_TYPES_PATTERN}(?:\\s+(?:file|format|document))?\\b`, 'i'));
       // Pattern 6: "pdf please" / "pdf file" / "pdf document"
-      fileGenMatch = fileGenMatch || message.match(new RegExp(`\\b${FILE_TYPES_PATTERN}\\s+(?:please|file|document|format|download|here)\\b`, 'i'));
+      fileGenMatch = fileGenMatch || filePrompt.match(new RegExp(`\\b${FILE_TYPES_PATTERN}\\s+(?:please|file|document|format|download|here)\\b`, 'i'));
       // Pattern 7: "download link" / "download it" / "download here" (infer pdf from context)
       if (!fileGenMatch && /\b(download|file)\b.*\b(link|it|here|this|button|now)\b/i.test(message)) {
-        const typeInMsg = message.match(new RegExp(`\\b${FILE_TYPES_PATTERN}\\b`, 'i'));
+        const typeInMsg = filePrompt.match(new RegExp(`\\b${FILE_TYPES_PATTERN}\\b`, 'i'));
         if (typeInMsg) {
           fileGenMatch = typeInMsg;
         } else if (history || chatId) {
@@ -142,11 +146,18 @@ async function generate(req, res) {
       }
       // Pattern 8: Standalone filetype word (e.g. just "pdf") when there's prior conversation
       if (!fileGenMatch && (history || chatId)) {
-        const standaloneMatch = lowerMessage.trim().match(new RegExp(`^\\s*(?:(?:a|the|one|this)\\s+)?${FILE_TYPES_PATTERN}\\s*[.!?]*\\s*$`, 'i'));
+        const standaloneMatch = filePrompt.trim().match(new RegExp(`^\\s*(?:(?:a|the|one|this)\\s+)?${FILE_TYPES_PATTERN}\\s*[.!?]*\\s*$`, 'i'));
         if (standaloneMatch) fileGenMatch = standaloneMatch;
       }
     }
 
+    // A requested export format takes precedence over a source language.
+    fileGenMatch = filePrompt.match(/^\[File:\.?(docx|pdf|csv|md|txt|json|tsv)\]/i)
+      || filePrompt.match(/\b(?:as|into|export to|convert to|save to)\s+(?:a\s+)?\.?(docx|pdf|csv|md|txt|json|tsv)\b/i)
+      || fileGenMatch;
+    // Avoid interpreting a radius or variable such as "find r" as an R script.
+    if (fileGenMatch?.[1]?.toLowerCase() === 'r' && !/(?:^\[file:r\]|\br\s+(?:script|code|file|program)\b|\.r\b|\bin r\b)/i.test(filePrompt))
+      fileGenMatch = null;
     const isFileGeneration = !temporary && !media && !!fileGenMatch && !['3d', 'canvas', 'diagram', 'map'].includes(mode);
     const detectedFileType = isFileGeneration ? (fileGenMatch[1] || 'pdf').toLowerCase() : null;
     const autoSearch = !mode && !media && !isFileGeneration && /\b(live|stock|share price|price|ticker|market cap)\b/i.test(message);
@@ -162,10 +173,15 @@ async function generate(req, res) {
     try {
       extensions = temporary ? {} : await runExtensions(req,res,MODELS[model],signal);
       if (!extensions) return;
-    } catch {
-      if (!signal.aborted) res.end('data: {"content":"Extensions unavailable. Check your connection, permissions and vault settings."}\n\ndata: [DONE]\n\n');
+    } catch (error) {
+      if (!signal.aborted) {
+        const failure = extensionFailure(error, model, req.connectorActionsStarted);
+        console.warn('Connector preparation failed', { model, code: failure.connectorError });
+        res.end('data: ' + JSON.stringify(failure) + '\n\ndata: [DONE]\n\n');
+      }
       return;
     }
+    const ultraConnector = model === 'nemotron-super' && extensions.usedTools;
     // Progress is transient SSE metadata. It never becomes model output or marks a fallback as sent.
     const progress = (stage, details = {}) => {
       if (!signal.aborted && !res.writableEnded)
@@ -272,16 +288,39 @@ async function generate(req, res) {
       tools: extensions.context, search, document: documentText, image: imageData
     };
     const messages = media ? [] : buildMessages(context);
-    function reportUsage(rows, limit, selected){
-      const used=rows.reduce((n,m)=>n+12+estimateTokens(typeof m.content==='string'?m.content:m.content[0].text),0);
+    const output = media ? 0 : replyTokens(budget, messages);
+    function reportUsage(rows, limit, selected, plan, reply){
+      const used = messageTokens(rows);
       if(!temporary && req.userId) metric={model:selected.slice(0,60),input:used,backup:selected!==model};
-      const contextUsage={used,limit,model:selected,recalled:memories.length,
+      const contextUsage={used,limit,window:plan.window,reply,model:selected,recalled:memories.length,
         summarized:!!context.summary || rows.length<previous.length+2};
       res.write('data: '+JSON.stringify({contextUsage})+'\n\n');
     }
-    if (!media) reportUsage(messages,input,model);
+    if (!media) reportUsage(messages,input,model,budget,output);
     progress('generating', isFileGeneration ? { kind: 'file' } : {});
     let fullResponse = '';
+
+    async function sendFile(answer) {
+      if (!isFileGeneration || !answer.trim() || signal.aborted) return;
+      const format = detectedFileType;
+      progress('exporting', { kind: 'file' });
+      const stem = filePrompt.replace(/^\[File:[^\]]+\]/i, '')
+        .replace(/\b(?:a|an|the|as|of|in|to|for|my|please|me|give|create|generate|make|save|export|write|download|document|file|docx|pdf|csv|txt|json|md)\b/gi, '')
+        .match(/[a-z0-9]+/gi)?.slice(0, 6).join('_').slice(0, 72).toLowerCase() || 'document';
+      const filename = stem + '.' + format;
+      try {
+        const { buffer, mimetype } = await generateFileBuffer(answer, format);
+        if (!buffer.length || buffer.length > 15 * 1024 * 1024) throw new Error('Invalid file size');
+        const FileDownload = (await import('../models/FileDownload.js')).default;
+        const record = await FileDownload.create({ filename, mimetype, binary: buffer, size: buffer.length });
+        const file = { filename, type: mimetype, size: buffer.length, url: '/api/upload/download/' + record._id };
+        res.write('data: ' + JSON.stringify({ content: '\n\n[FILE_DOWNLOAD:' + JSON.stringify(file) + ']' }) + '\n\n');
+      } catch (error) {
+        console.error('File export failed:', error.message);
+        const content = `\n\n[Could not save the ${format.toUpperCase()} file. Use Download on this answer to export it again.]`;
+        res.write('data: ' + JSON.stringify({ content }) + '\n\n');
+      }
+    }
 
     // Handle LLM Council mode
     if (model === 'llm-council') {
@@ -298,7 +337,7 @@ async function generate(req, res) {
 
 `);
 
-        const memberOutput = Math.min(output, modelBudget(councilModel).output);
+        const memberOutput = Math.min(output, replyTokens(modelBudget(councilModel, hasImage), messages));
         let response = '';
         if (councilModel === 'gemini-pro') {
           const result = await genAI.models.generateContent(geminiRequest(messages, memberOutput));
@@ -344,7 +383,7 @@ async function generate(req, res) {
             messages,
             model: MODELS[councilModel],
             temperature: 1,
-            max_completion_tokens: 2048
+            max_completion_tokens: memberOutput
           });
           response = completion.choices[0]?.message?.content || '';
         }
@@ -369,7 +408,7 @@ async function generate(req, res) {
       const debates = [];
       for (const debater of councilResponses) {
         if (signal.aborted) return;
-        const debateOutput = Math.min(2048, output, modelBudget(debater.model).output);
+        const debateOutput = Math.min(2048, output, replyTokens(modelBudget(debater.model, hasImage), debateMessages));
 
         res.write(`data: ${JSON.stringify({ content: `**${debater.model.toUpperCase()}** is analyzing...\n` })}
 
@@ -425,7 +464,7 @@ async function generate(req, res) {
             messages: debateMessages,
             model: MODELS[debater.model],
             temperature: 0.7,
-            max_completion_tokens: 1024
+            max_completion_tokens: debateOutput
           });
           debate = completion.choices[0]?.message?.content || '';
         }
@@ -446,11 +485,14 @@ async function generate(req, res) {
         system: system + '\nSynthesize the best evidence, checking proposed answers and critiques for errors.',
         reviews: [...opinions, ...debates.map(d => `\n\n${d.model} critique:\n${d.debate}`)]
       });
+      const chairmanOutput = Math.min(replyTokens(budget, chairmanMessages),
+        replyTokens(modelBudget('nemotron-super', hasImage), chairmanMessages));
+      reportUsage(chairmanMessages, input, model, budget, chairmanOutput);
       const chairmanResp = await fetch('https://openrouter.ai/api/v1/chat/completions', {
         signal,
         method: 'POST',
         headers: { 'Authorization': `Bearer ${process.env.OPENROUTER_API_KEY}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: CHAIRMAN_MODEL, messages: chairmanMessages, max_tokens: Math.min(output, modelBudget('nemotron-super').output), stream: true })
+        body: JSON.stringify({ model: CHAIRMAN_MODEL, messages: chairmanMessages, max_tokens: chairmanOutput, stream: true })
       });
 
       if (!chairmanResp.ok || !chairmanResp.body) {
@@ -458,7 +500,9 @@ async function generate(req, res) {
         throw new Error(`Chairman synthesis failed (${chairmanResp.status}): ${errText.slice(0, 200)}`);
       }
 
-      finishMetric(true,await relayCompletion(chairmanResp.body, res, signal));
+      const synthesis = await relayCompletion(chairmanResp.body, res, signal);
+      finishMetric(true, synthesis);
+      await sendFile(synthesis);
       res.write('data: [DONE]\n\n');
       res.end();
       return;
@@ -534,7 +578,7 @@ async function generate(req, res) {
             ...(model === 'nemotron-super' ? { reasoning: { enabled: true } } : {}),
             stream: true
           }
-        });
+        }, ultraConnector ? { fetchOptions: { signal: AbortSignal.any([signal, AbortSignal.timeout(120000)]) } } : undefined);
 
         for await (const chunk of stream) {
           if (signal.aborted) return;
@@ -699,190 +743,34 @@ async function generate(req, res) {
         }
       }
 
-      if (!media && !sent) throw new Error('No answer generated');
+      if (!media && (!sent || (ultraConnector && !fullResponse.trim()))) throw new Error('No answer generated');
     } catch (error) {
       // Only repeat generation, never tool planning or execution.
+      if (ultraConnector && !signal.aborted) {
+        finishMetric(false);
+        const content = req.connectorActionsStarted
+          ? '\n\nNemotron 550B Ultra could not finish the reply. Check Activity before repeating any action.'
+          : '\n\nNemotron 550B Ultra could not finish the reply. No connector action ran. Retry when ready.';
+        res.end('data: ' + JSON.stringify({ content, retryConnector: !req.connectorActionsStarted }) + '\n\ndata: [DONE]\n\n');
+        return;
+      }
       if (sent || signal.aborted || media || imageData || req.body.fallback !== '1' || !process.env.OPENROUTER_API_KEY) throw error;
       servedModel = model === 'nemotron-super' ? 'deepseek-v4' : 'nemotron-super';
       const backup = modelBudget(servedModel);
       const rows = buildMessages({...context,input:backup.input});
-      reportUsage(rows,backup.input,servedModel);
+      const backupOutput = replyTokens(backup, rows);
+      reportUsage(rows,backup.input,servedModel,backup,backupOutput);
       const response=await fetch('https://openrouter.ai/api/v1/chat/completions',{
         method:'POST', signal,
         headers:{Authorization:'Bearer '+process.env.OPENROUTER_API_KEY,'Content-Type':'application/json'},
-        body:JSON.stringify({model:MODELS[servedModel],messages:rows,stream:true,max_tokens:backup.output})
+        body:JSON.stringify({model:MODELS[servedModel],messages:rows,stream:true,max_tokens:backupOutput})
       });
       if (!response.ok) throw new Error('Both text models are unavailable. Please try again.');
       fullResponse=await relayCompletion(response.body,res,signal);
     }
 
     finishMetric(!!fullResponse,fullResponse);
-    // Handle file generation if detected
-    if (isFileGeneration && fullResponse) {
-      try {
-        const fileType = detectedFileType;
-        const mimeTypes = {
-          // Documents
-          pdf: 'application/pdf',
-          docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-
-          // Data formats
-          json: 'application/json',
-          jsonl: 'application/x-jsonlines',
-          ndjson: 'application/x-jsonlines',
-          csv: 'text/csv',
-          tsv: 'text/tab-separated-values',
-          xml: 'application/xml',
-          yaml: 'text/yaml',
-          yml: 'text/yaml',
-          toml: 'text/plain',
-          ini: 'text/plain',
-          properties: 'text/plain',
-
-          // Markup & Styling
-          html: 'text/html',
-          html5: 'text/html',
-          xhtml: 'application/xhtml+xml',
-          md: 'text/markdown',
-          markdown: 'text/markdown',
-          svg: 'image/svg+xml',
-          css: 'text/css',
-          scss: 'text/plain',
-          less: 'text/plain',
-
-          // Programming languages
-          js: 'text/javascript',
-          javascript: 'text/javascript',
-          ts: 'text/plain',
-          typescript: 'text/plain',
-          jsx: 'text/plain',
-          tsx: 'text/plain',
-          py: 'text/plain',
-          python: 'text/plain',
-          java: 'text/plain',
-          cpp: 'text/plain',
-          'c++': 'text/plain',
-          cs: 'text/plain',
-          csharp: 'text/plain',
-          go: 'text/plain',
-          golang: 'text/plain',
-          rust: 'text/plain',
-          ruby: 'text/plain',
-          php: 'text/plain',
-          shell: 'text/plain',
-          bash: 'text/plain',
-          sh: 'text/plain',
-          dart: 'text/plain',
-          kotlin: 'text/plain',
-          swift: 'text/plain',
-          groovy: 'text/plain',
-          r: 'text/plain',
-          matlab: 'text/plain',
-          latex: 'text/plain',
-          tex: 'text/plain',
-          sql: 'text/plain',
-          graphql: 'text/plain',
-          gql: 'text/plain',
-
-          // Web & Frameworks
-          astro: 'text/plain',
-          dockerfile: 'text/plain',
-          makefile: 'text/plain',
-          gradle: 'text/plain',
-          maven: 'application/xml',
-          pom: 'application/xml',
-
-          // Configuration
-          env: 'text/plain',
-          gitignore: 'text/plain',
-
-          // Default
-          txt: 'text/plain'
-        };
-
-        const fileMimeType = mimeTypes[fileType] || 'text/plain';
-
-
-        // Generate a smart filename from user's message
-        const smartName = message
-          .replace(/(?:provide|give|create|generate|make|return|output|save|export|download|write|send|convert|build|prepare|compile|produce|render|get|as|a|an|the|it|in|on|for|of|with|about|please|can you|could you|i need|i want|i require|here|this|that|no|not|just|me|link|button|now|format|file|document|to|into)/gi, '')
-          .replace(/\b(pdf|docx|txt|csv|tsv|json|jsonl|ndjson|xml|yaml|yml|md|markdown|sql|toml|ini|properties|svg|html|html5|xhtml|astro|jsx|tsx|py|python|js|javascript|ts|typescript|cpp|java|cs|csharp|go|golang|rust|shell|bash|sh|ruby|php|dockerfile|makefile|gradle|maven|pom|dart|kotlin|swift|groovy|latex|tex|r|matlab|css|scss|less|gql|graphql|env|gitignore)\b/gi, '')
-          .replace(/[^a-zA-Z0-9\s]/g, '')
-          .trim()
-          .split(/\s+/)
-          .filter(w => w.length > 1)
-          .slice(0, 5)
-          .join('_')
-          .toLowerCase() || 'document';
-        const filename = `${smartName}.${fileType}`;
-
-
-        // Send a loading message for the file generation
-        res.write(`data: ${JSON.stringify({ content: '\n\n[FILE_GENERATING]' })}\n\n`);
-
-        // Generate the binary buffer from the AI response markdown
-
-        const fileData = await generateFileBuffer(fullResponse, fileType);
-
-
-        if (!fileData.buffer || fileData.buffer.length === 0) {
-          throw new Error(`Empty buffer generated for ${fileType} file`);
-        }
-
-        // Check file size (MongoDB 16MB document limit)
-        if (fileData.buffer.length > 15 * 1024 * 1024) {
-          throw new Error(`File too large: ${(fileData.buffer.length / 1024 / 1024).toFixed(2)}MB exceeds 15MB limit`);
-        }
-
-        // Convert to base64 and validate
-        let base64Data;
-        try {
-          base64Data = fileData.buffer.toString('base64');
-          if (!base64Data || base64Data.length === 0) {
-            throw new Error('Base64 encoding resulted in empty string');
-          }
-
-        } catch (encodeError) {
-          throw new Error(`Failed to encode buffer to base64: ${encodeError.message}`);
-        }
-
-        // Store file in MongoDB
-        const FileDownload = (await import('../models/FileDownload.js')).default;
-        try {
-          const fileRecord = await FileDownload.create({
-            filename: filename,
-            mimetype: fileData.mimetype,
-            data: base64Data,
-            size: fileData.buffer.length
-          });
-
-
-          // Generate the strict tag footprint
-          const protocol = req.headers['x-forwarded-proto'] || req.protocol;
-          const host = req.get('host');
-          const downloadUrl = `${protocol}://${host}/api/upload/download/${fileRecord._id}`;
-          const fileDownloadObj = {
-            filename: filename,
-            url: downloadUrl,
-            size: fileData.buffer.length,
-            type: fileData.mimetype
-          };
-          const footprint = `\n\n[FILE_DOWNLOAD:${JSON.stringify(fileDownloadObj)}]`;
-
-
-
-          fullResponse += footprint;
-          res.write(`data: ${JSON.stringify({ content: footprint.replace('\n\n*Processing file generation...*', '') })}\n\n`);
-        } catch (dbError) {
-          throw new Error(`Failed to store file in database: ${dbError.message}`);
-        }
-      } catch (genError) {
-
-        const errorMsg = `\n\n[Failed to generate or store ${detectedFileType.toUpperCase()} file. Error: ${genError.message}]`;
-        fullResponse += errorMsg;
-        res.write(`data: ${JSON.stringify({ content: errorMsg })}\n\n`);
-      }
-    }
+    await sendFile(fullResponse);
 
     // Auto-save to memory if user asks to save/remember
     const lowerMsg = message.toLowerCase();

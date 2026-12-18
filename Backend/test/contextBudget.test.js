@@ -6,7 +6,7 @@ import {
   estimateTokens,
   excerpt,
   geminiRequest,
-  modelBudget,
+  modelBudget, replyTokens,
   parseHistory,
 } from '../utils/contextBudget.js';
 
@@ -116,9 +116,8 @@ test('combined memory, skills, tools, documents, search and council opinions sta
 test('per-model limits reserve reply and image space, Gemini gets only one instruction and intact image', () => {
   const env = { LLM_CONTEXT_TOKENS: '16000', LLM_CONTEXT_TOKENS_KIMI_K3: '12000' };
   const { input, output } = modelBudget('kimi-k3', true, env);
-  assert.equal(output, 6000);
-  assert.equal(input + output + 2048 + 1200, 12000);
-  assert.equal(modelBudget('groq', false, env).output, 4096);
+  assert.equal(input + 1500 + 2048 + 360, 12000);
+  assert.equal(modelBudget('groq', false, env).output, 32768);
   const image = { type: 'image_url', image_url: { url: 'data:image/png;base64,AAA=' } };
   const rows = buildMessages({
     input,
@@ -137,4 +136,17 @@ test('per-model limits reserve reply and image space, Gemini gets only one instr
     { text: 'exact' },
     { inlineData: { mimeType: 'image/png', data: 'AAA=' } },
   ]);
+});
+
+test('completion grows with free space and respects provider, deployment and image limits', () => {
+  const small = modelBudget('kimi-k3', false, { LLM_CONTEXT_TOKENS: '24000' });
+  const short = exchange('q', 'a');
+  const long = exchange('q', 'abc'.repeat(10000));
+  assert.equal(replyTokens(small, short), small.available - cost(short));
+  assert.ok(replyTokens(small, short) > replyTokens(small, long));
+  assert.equal(replyTokens(modelBudget('gemini-pro', false, {}), long), 65536);
+  assert.equal(replyTokens(modelBudget('groq', false, {}), short), 32768);
+  assert.equal(modelBudget('qwen-32b', false, { LLM_CONTEXT_TOKENS: '500000' }).window, 40960);
+  assert.equal(modelBudget('claude-opus', false, { LLM_OUTPUT_TOKENS_CLAUDE_OPUS: '9000' }).output, 9000);
+  assert.throws(() => replyTokens(small, exchange('a', '中'.repeat(30000))), /context limit/);
 });

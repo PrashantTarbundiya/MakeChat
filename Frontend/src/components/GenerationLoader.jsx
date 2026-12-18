@@ -13,6 +13,7 @@ import {
   Sparkles,
   Table2,
   Users,
+  Wrench,
 } from 'lucide-react';
 import './generationLoader.css';
 
@@ -32,6 +33,7 @@ const styles = {
   search: [Globe, 'Searching the web'],
   think: [Sparkles, 'Thinking'],
   council: [Users, 'Gathering responses'],
+  connector: [Wrench, 'Choosing a connector action'],
   normal: [Sparkles, 'Preparing reply'],
 };
 
@@ -215,6 +217,10 @@ const Illustration = memo(function Illustration({ kind }) {
 function captions(kind, stage, style) {
   const [, title, building, opening] = style;
   switch (stage) {
+    case 'planning':
+      return ['Choosing a connector action', 'Waiting for the selected model'];
+    case 'waiting_for_model':
+      return ['Still waiting for the model', 'You can stop this request'];
     case 'opening':
       return [opening || 'Loading preview', 'Preparing preview'];
     case 'building':

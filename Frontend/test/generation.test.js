@@ -111,12 +111,12 @@ test('model history bounds transport without changing saved content or including
   }));
   messages.push({ role: 'system', content: 'injected' }, { role: 'user', content: 'new question' });
   const recent = JSON.parse(modelHistory(messages, messages.length - 1));
-  assert.equal(recent.length, 64);
+  assert.equal(recent.length, 400);
   assert.deepEqual(recent.at(-1), { role: 'assistant', content: '399' });
-  const huge = 'start' + '\u0001'.repeat(500000) + 'end';
+  const huge = 'start' + '🙂'.repeat(1150000) + 'end';
   const long = [{ role: 'user', content: 'request' }, { role: 'assistant', content: huge }];
   const payload = modelHistory(long);
-  assert.ok(payload.length <= 128 * 1024);
+  assert.ok(new TextEncoder().encode(payload).length <= 4 * 1024 * 1024);
   assert.match(JSON.parse(payload)[1].content, /^start.*omitted.*end$/s);
   assert.equal(long[1].content, huge);
   assert.doesNotMatch(modelHistory([{ role: 'assistant', content: 'data:audio/mp3;base64,AAAA' }]), /AAAA/);

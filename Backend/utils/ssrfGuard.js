@@ -50,9 +50,9 @@ const dispatcher = new Agent({
   },
 });
 
-export async function guardedFetch(input, options = {}, maxBytes = 1024 * 1024) {
+export async function guardedFetch(input, options = {}, maxBytes = 1024 * 1024, timeoutMs = 15000) {
   const url = destination(input);
-  const timeout = AbortSignal.timeout(15000);
+  const timeout = AbortSignal.timeout(timeoutMs);
   const signal = options.signal ? AbortSignal.any([timeout, options.signal]) : timeout;
   const res = await fetch(url, { ...options, dispatcher, signal, redirect: 'error' });
   if (!res.body) return res;
@@ -69,11 +69,11 @@ export async function guardedFetch(input, options = {}, maxBytes = 1024 * 1024) 
   return new Response(body, { status: res.status, headers: res.headers, statusText: res.statusText });
 }
 
-export async function request(url, options) {
-  const response = await guardedFetch(url, options);
+export async function request(url, options, timeoutMs) {
+  const response = await guardedFetch(url, options, undefined, timeoutMs);
   if (!response.ok) {
     await response.body?.cancel();
-    throw new Error(`Remote service returned HTTP ${response.status}`);
+    throw Object.assign(new Error(`Remote service returned HTTP ${response.status}`), { status: response.status });
   }
   const text = await response.text();
   try {

@@ -12,14 +12,51 @@ export function estimateTokens(text) {
   return Math.ceil(units / 3);
 }
 
+// [context window, provider completion ceiling]. Gemini reports independent
+// input/output limits. For endpoints with no separate ceiling use remaining space.
+const limits = {
+  groq: [131072, 32768],
+  'gpt-oss': [131072, 117964],
+  'qwen-32b': [40960, 16384],
+  'nemotron-super': [1000000, 65536],
+  'claude-opus': [200000, 64000],
+  'gemini-pro': [1048576, 65536],
+  'kimi-k3': [1048576],
+  'muse-glimmer': [131072],
+  'deepseek-v4': [1048576, 384000],
+  'glm-5.2': [1048576],
+  'llm-council': [131072, 65536],
+};
+
 export function modelBudget(model, image = false, env = process.env) {
-  const key = 'LLM_CONTEXT_TOKENS_' + model.toUpperCase().replace(/[^A-Z0-9]/g, '_');
-  const configured = Number(env[key] || env.LLM_CONTEXT_TOKENS);
-  const window = Number.isSafeInteger(configured) && configured >= 2048 ? configured : 32768;
-  const target = model === 'kimi-k3' ? 16384 : model === 'groq' ? 4096 : 8192;
-  const output = Math.min(target, Math.floor(window / 2));
-  const input = Math.max(0, window - output - Math.ceil(window * 0.1) - (image ? 2048 : 0));
-  return { input, output };
+  const [maxWindow, maxOutput = maxWindow] = limits[model] ?? [32768, 8192];
+  const suffix = model.toUpperCase().replace(/[^A-Z0-9]/g, '_');
+  function capped(key, maximum, minimum) {
+    for (const value of [env[key + '_' + suffix], env[key]]) {
+      const n = Number(value);
+      if (Number.isSafeInteger(n) && n >= minimum) return Math.min(n, maximum);
+    }
+    return maximum;
+  }
+  const window = capped('LLM_CONTEXT_TOKENS', maxWindow, 2048);
+  const output = capped('LLM_OUTPUT_TOKENS', maxOutput, 1);
+  const separate = model === 'gemini-pro';
+  const available = window - Math.ceil(window * 0.03) - (image ? 2048 : 0);
+  // Reserve a minimum reply while selecting history. Unused space goes back
+  // to the completion after the final prompt has been assembled.
+  const reserve = separate ? 0 : Math.min(output, 4096, Math.floor(window / 8));
+  return { window, input: Math.max(0, available - reserve), output, available, separate };
+}
+
+export function messageTokens(rows) {
+  return rows.reduce((n, row) => n + overhead +
+    estimateTokens(typeof row.content === 'string' ? row.content : row.content[0].text), 0);
+}
+
+export function replyTokens(budget, rows) {
+  const used = messageTokens(rows);
+  if (used > budget.input) throw new ContextLimitError('Request exceeds the model context limit.');
+  return budget.separate ? budget.output : Math.min(budget.output, budget.available - used);
 }
 
 const omitted = '\n[… omitted for context limit …]\n';
@@ -57,13 +94,20 @@ export function parseHistory(raw) {
   }
   if (!Array.isArray(rows)) return [];
   return rows
-    .slice(-64)
+    .slice(-8192)
     .filter(
       (row) =>
         (row?.role === 'user' || row?.role === 'assistant') &&
         typeof row.content === 'string' &&
         row.content.trim(),
     )
+    .map(({ role, content }) => ({
+      role,
+      content: role === 'assistant'
+        ? content.replace(/\[FILE_GENERATING\]|\[FILE_DOWNLOAD:\{[^\n]*?\}\]/g, '').trim()
+        : content,
+    }))
+    .filter(row => row.content)
     .map(({ role, content }) => ({
       role,
       content: content.includes('data:')
@@ -85,7 +129,7 @@ function recentTurns(history, remaining) {
     const turn = turns[i];
     const cost = turn.reduce((n, row) => n + overhead + estimateTokens(row.content), 0);
     if (cost <= remaining) {
-      selected.unshift(...turn);
+      selected.push(turn);
       remaining -= cost;
       continue;
     }
@@ -96,14 +140,14 @@ function recentTurns(history, remaining) {
       const reply = pair.length > 1 ? Math.min(estimateTokens(pair[1].content), Math.floor(room * 0.65)) : 0;
       const question = excerpt(pair[0].content, room - reply);
       if (question) {
-        selected.push({ role: 'user', content: question });
+        selected.push([{ role: 'user', content: question }]);
         const answer = reply && excerpt(pair[1].content, room - estimateTokens(question));
-        if (answer) selected.push({ role: 'assistant', content: answer });
+        if (answer) selected[0].push({ role: 'assistant', content: answer });
       }
     }
     break;
   }
-  return selected;
+  return selected.reverse().flat();
 }
 
 export class ContextLimitError extends Error {}

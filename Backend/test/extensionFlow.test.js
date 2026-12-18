@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { estimateTokens, modelBudget } from '../utils/contextBudget.js';
+import { estimateTokens, modelBudget, replyTokens } from '../utils/contextBudget.js';
 import { SYSTEM_PROMPT } from '../config/systemPrompt.js';
 import express from 'express';
 import jwt from 'jsonwebtoken';
@@ -58,7 +58,20 @@ test('authenticated multipart chat → approval → tool → final provider stre
     },
   }));
   const http = globalThis.fetch;
+  const ultraRequests = [];
+  let ultraFailure = 'timeout';
   t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (new URL(url).hostname === 'openrouter.ai') {
+      const body = JSON.parse(options.body);
+      ultraRequests.push(body);
+      if (ultraFailure === 'timeout') throw new DOMException('upstream private data', 'TimeoutError');
+      if (ultraFailure === 'rate') return new Response('upstream private data', { status: 429 });
+      if (ultraFailure === 'invalid')
+        return Response.json({ choices: [{ message: { tool_calls: [{ function: { name: 'bad', arguments: '{' } }] } }] });
+      return Response.json({ choices: [{ message: { tool_calls: [
+        { function: { name: body.tools[0].function.name, arguments: { x: 21 } } },
+      ] } }] });
+    }
     assert.equal(new URL(url).hostname, 'integrate.api.nvidia.com');
     const body = JSON.parse(options.body);
     if (!body.stream) {
@@ -118,6 +131,29 @@ test('authenticated multipart chat → approval → tool → final provider stre
   assert.equal(plans, 2);
   assert.doesNotMatch(reply, /toolApprovalRequired/);
   assert.equal((await http(url + 'tool-confirm', decision)).status, 409);
+  // No tool or secondary model may be called after a pre-approval failure.
+  body.set('model', 'nemotron-super');
+  body.set('fallback', '1');
+  const sendUltra = async () => (await http(url + 'chat', { method: 'POST', body, headers })).text();
+  const timedOut = await sendUltra();
+  assert.match(timedOut, /"stage":"planning"/);
+  assert.match(timedOut, /Nemotron 550B Ultra took too long/);
+  assert.match(timedOut, /"retryConnector":true/);
+  assert.doesNotMatch(timedOut, /vault|upstream private data|toolApprovalRequired|toolCall/);
+  assert.equal(ultraRequests.length, 1);
+  assert.equal(row, null);
+  ultraFailure = 'rate';
+  assert.match(await sendUltra(), /rate limited/);
+  ultraFailure = 'invalid';
+  assert.match(await sendUltra(), /invalid connector action/);
+  assert.equal(row, null);
+  ultraFailure = null;
+  const retry = await sendUltra();
+  assert.match(retry, /toolApprovalRequired/);
+  assert.doesNotMatch(retry, /toolResult/);
+  assert.equal(ultraRequests.length, 4);
+  assert.ok(ultraRequests.every(request => request.model === 'nvidia/nemotron-3-ultra-550b-a55b:free'));
+  assert.equal(plans, 2);
   const temp = new FormData();
   temp.append('temporary', '1');
   temp.append('model', 'kimi-k3');
@@ -147,6 +183,12 @@ test('multipart chat sends one bounded instruction, preserves the latest turn an
     server.close();
   });
   const http = globalThis.fetch;
+  const priorLimit = process.env.LLM_CONTEXT_TOKENS_KIMI_K3;
+  process.env.LLM_CONTEXT_TOKENS_KIMI_K3 = '32768';
+  t.after(() => {
+    if (priorLimit === undefined) delete process.env.LLM_CONTEXT_TOKENS_KIMI_K3;
+    else process.env.LLM_CONTEXT_TOKENS_KIMI_K3 = priorLimit;
+  });
   const payloads = [];
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     const host = new URL(url).hostname;
@@ -184,9 +226,9 @@ test('multipart chat sends one bounded instruction, preserves the latest turn an
     [SYSTEM_PROMPT, 'recent', 'reply', 'hello'],
   );
   assert.match(await send('[Diagram: map the process]', 'start' + 'Z'.repeat(300000) + 'end'), /Done/);
-  const { input, output } = modelBudget('kimi-k3');
+  const { input } = modelBudget('kimi-k3');
   const { messages, max_tokens } = payloads[1];
-  assert.equal(max_tokens, output);
+  assert.equal(max_tokens, replyTokens(modelBudget('kimi-k3'), messages));
   assert.ok(messages.reduce((n, m) => n + estimateTokens(m.content) + 12, 0) <= input);
   assert.match(messages[0].content, /mermaid/);
   assert.match(messages.at(-1).content, /^\[Diagram: map the process\].*start.*omitted.*end/s);

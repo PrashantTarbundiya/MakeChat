@@ -33,7 +33,10 @@ export function ContextMeter({ run, messages, options, change, privateMode }) {
             <progress className="block accent-emerald-400 w-full" value={usage.used} max={usage.limit} />
             <p className="text-xs leading-relaxed">
               About {usage.used.toLocaleString()} of {usage.limit.toLocaleString()} input tokens on{' '}
-              {usage.model}. Reply space reserved. {usage.summarized ? 'Older messages condensed. ' : ''}
+              {usage.model}.{' '}
+              {usage.window && <span className="block">Model window {usage.window.toLocaleString()} tokens</span>}
+              {usage.reply && <span className="block">Reply up to {usage.reply.toLocaleString()} tokens</span>}
+              {usage.summarized ? 'Older messages condensed. ' : ''}
               {usage.recalled > 0 && String(usage.recalled) + ' memories used.'}
             </p>
           </>
@@ -50,7 +53,7 @@ export function ContextMeter({ run, messages, options, change, privateMode }) {
             />
             {k === 'recall'
               ? 'Recall related personal chats outside projects'
-              : 'Allow a backup text model on OpenRouter if the selected model fails before replying'}
+              : 'Allow a backup text model on OpenRouter before a reply starts. Ultra connector tasks stay on Ultra.'}
           </label>
         ))}
       </div>

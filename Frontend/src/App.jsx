@@ -1,5 +1,6 @@
 import { GenerationLoader } from './components/GenerationLoader';
 import { livePresentation, replyActivity } from './utils/generationProgress';
+import { answerText } from './utils/replyFiles.js';
 import { saveChat } from './utils/chatRequests';
 import { artifactFrom,branchMessages,workspace } from './utils/workspace';
 import { PanelsTopLeft, Ghost } from 'lucide-react';
@@ -398,14 +399,16 @@ function App({ user, isShared = false }) {
                     </div>
                     {editingIndex === null && !isLoading && (
                       <MessageActions
+                        content={msg.content}
+                        retryConnector={msg.retryConnector && !msg.toolCalls?.length && !isShared}
                         role={msg.role}
                         isLast={isLastAssistant}
                         isLoading={isLoading}
                         onBranch={!temporary && !isShared && chatId ? ()=>branch(i):null}
-                        onArtifact={!temporary && !isShared && msg.content && !msg.toolCalls?.some(c=>c.status==='pending') ? ()=>setPanel({tab:'Artifacts',asset:artifactFrom(msg.content)}):null}
+                        onArtifact={!temporary && !isShared && msg.content && !msg.toolCalls?.some(c=>c.status==='pending') ? ()=>setPanel({tab:'Artifacts',asset:artifactFrom(answerText(msg.content))}):null}
                         onRegenerate={handleRegenerate}
                         onEdit={() => handleEdit(i)}
-                        onCopy={() => handleCopy(msg.content, i)}
+                        onCopy={() => handleCopy(msg.role === 'assistant' ? answerText(msg.content) : msg.content, i)}
                         isCopied={copiedIndex === i}
                         versions={msg.versions}
                         currentVersion={msg.currentVersion || 0}
