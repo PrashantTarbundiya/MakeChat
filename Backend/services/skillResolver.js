@@ -60,21 +60,70 @@ export const builtins = [
   builtin: true,
 }));
 
+export function skillCommand({ name, slug }) {
+  const explicit = slug?.trim();
+  let command = (explicit || name || '').trim().replace(/^\/+/, '').normalize('NFKD')
+    .replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9_-]+/g, '-');
+  if (!explicit) {
+    command = command.replace(/^[-_]+/, '');
+    if (/^\d/.test(command)) command = 'skill-' + command;
+    command = command.slice(0, 50).replace(/[-_]+$/, '');
+  }
+  return command;
+}
+
+function invalidSkill(message) {
+  return Object.assign(new Error(message), { expose: true });
+}
+
+export function normalizeSkill(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw invalidSkill('Expected a skill.');
+  const data = { ...input };
+  if (typeof data.name === 'string' && (data.slug == null || typeof data.slug === 'string'))
+    data.slug = skillCommand(data);
+  if (Array.isArray(data.triggers))
+    data.triggers = data.triggers.map(t => typeof t === 'string' ? t.trim() : t).filter(t => t !== '');
+  const result = skillSchema.safeParse(data);
+  if (result.success) return result.data;
+  const field = result.error.issues[0].path[0];
+  const message = {
+    name: 'Enter a skill name of 1–80 characters.',
+    instructions: 'Enter instructions of 1–20,000 characters.',
+    slug: 'Enter a command starting with a letter. Use up to 50 letters, digits, hyphens or underscores.',
+    description: 'Limit the description to 500 characters.',
+    variables: 'Check variable names and defaults. Use at most 24 variables.',
+    references: 'Use up to five references of at most 16,000 characters each.',
+  }[field];
+  throw invalidSkill(message || 'Check the skill field ' + field + '.');
+}
+
 export function parseSkill(text) {
-  const match = text.replace(/^\uFEFF/, '').match(/^---\r?\n([\s\S]*?)\r?\n---\s*\n([\s\S]+)$/);
-  if (!match || text.length > 130000) throw new Error('Expected SKILL.md frontmatter');
-  const meta = YAML.parse(match[1], { maxAliasCount: 0 });
-  const data = skillSchema.parse({
-    ...meta,
-    slug: meta.slug || meta.name?.toLowerCase().replace(/\s+/g, '-'),
-    instructions: match[2],
-    bindings: [],
-    enabledByDefault: false,
-  });
-  return data;
+  if (typeof text !== 'string' || !text.trim()) throw invalidSkill('Paste instructions or choose a Markdown file.');
+  if (text.length > 130000) throw invalidSkill('The skill file exceeds 130,000 characters.');
+  const source = text.trim();
+  let instructions = source;
+  let meta = {};
+  if (/^---[ \t]*(?:\r?\n|$)/.test(source)) {
+    const match = source.match(/^---[ \t]*\r?\n([\s\S]*?)^---[ \t]*(?:\r?\n|$)([\s\S]*)$/m);
+    if (!match) throw invalidSkill('Close the YAML header with a second --- line.');
+    try {
+      meta = YAML.parse(match[1], { maxAliasCount: 0 }) ?? {};
+    } catch {
+      throw invalidSkill('Invalid SKILL.md YAML. Check indentation and quote values containing colons.');
+    }
+    if (typeof meta !== 'object' || Array.isArray(meta)) throw invalidSkill('Use name and description fields in the YAML header.');
+    instructions = match[2].trim();
+  }
+  const heading = instructions.split(/\r?\n/, 1)[0].replace(/^#{1,6}\s+/, '').trim();
+  const name = meta.name ?? (heading.slice(0, 80) || 'Imported skill');
+  const variables = meta.variables ?? [...new Set(Array.from(instructions.matchAll(/\{\{([a-z][a-z0-9_-]{0,49})\}\}/g), m => m[1]))].map(key => ({ key }));
+  // Imports are always drafts. Never accept activation, ownership or bindings from a file.
+  return normalizeSkill({ ...meta, name, instructions, variables, bindings: [], enabledByDefault: false });
 }
 export function exportSkill(skill) {
-  const { instructions, ...meta } = skillSchema.omit({ bindings: true, enabledByDefault: true }).parse(skill);
+  const { instructions, ...meta } = normalizeSkill({ ...skill, bindings: [], enabledByDefault: false });
+  delete meta.bindings;
+  delete meta.enabledByDefault;
   return `---\n${YAML.stringify(meta)}---\n\n${instructions}\n`;
 }
 export function substitute(text, values) {

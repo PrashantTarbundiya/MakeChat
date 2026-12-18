@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { extensionApi as api, toggle } from '../utils/extensions';
+import { prepareSkill, skillCommand } from '../utils/skillDraft';
 import { AppDirectory } from './AppDirectory';
 import './extensions.css';
 import './apps.css';
@@ -175,7 +176,8 @@ function SkillEditor({ draft, setDraft, sources, run }) {
         {['name', 'slug', 'category', 'icon', 'description'].map((key) => (
           <Field
             key={key}
-            label={key === 'slug' ? 'Slash command (without /)' : key}
+            label={key === 'slug' ? 'Slash command (optional)' : key}
+            placeholder={key === 'slug' ? skillCommand({ name: draft.name }) || 'Generated from name' : undefined}
             value={draft[key]}
             change={(v) => patch({ [key]: v })}
           />
@@ -187,6 +189,7 @@ function SkillEditor({ draft, setDraft, sources, run }) {
           change={(v) => patch({ triggers: v.split(',') })}
         />
       </div>
+      {skillCommand(draft) && <p>Run in chat with <code>/{skillCommand(draft)}</code></p>}
       <Field
         label="Instructions · Markdown"
         value={draft.instructions}
@@ -257,13 +260,13 @@ function SkillEditor({ draft, setDraft, sources, run }) {
       <div className="ext-row">
         <button
           onClick={() =>
-            run(async () => setPreview((await api('/skills/preview', { skill: draft, values })).text))
+            run(async () => setPreview((await api('/skills/preview', { skill: prepareSkill(draft), values })).text))
           }
         >
           Preview instructions
         </button>
         <button
-          onClick={() => run(async () => download('SKILL.md', (await api('/skills/export', draft)).text))}
+          onClick={() => run(async () => download('SKILL.md', (await api('/skills/export', prepareSkill(draft))).text))}
         >
           Export SKILL.md
         </button>
@@ -803,7 +806,7 @@ export default function ExtensionsModal({ ext, chatId }) {
   const save = () =>
     run(async () => {
       if (dialog.current.querySelector('[role="alert"]')) throw new Error('Correct invalid JSON first.');
-      const saved = await api(skill ? '/skills' : '/sources', draft);
+      const saved = skill ? await api('/skills', prepareSkill(draft, data.skills)) : await api('/sources', draft);
       await update();
       setSaveCount((count) => count + 1);
       setDraft(skill || tab === 'Apps' ? null : saved);
@@ -821,8 +824,10 @@ export default function ExtensionsModal({ ext, chatId }) {
     });
   }
   const importText = async (text) => {
-    if (skill) setDraft(await api('/skills/import', { text }));
-    else {
+    if (skill) {
+      if (!text.trim()) throw new Error('Paste instructions or choose a Markdown file.');
+      setDraft(await api('/skills/import', { text }));
+    } else {
       const value = JSON.parse(text);
       if (value.mcpServers) {
         await api('/mcp/import', value);
@@ -916,7 +921,7 @@ export default function ExtensionsModal({ ext, chatId }) {
           ))}
         </nav>
       )}
-      {problem && <p className="ext-error">{problem}</p>}
+      {problem && <p role="status" className="ext-error">{problem}</p>}
       <section className="ext-body" key={tab + (draft ? draft._id || 'new' : 'home')}>
         {data.vault === false && !skill && tab !== 'Apps' && (
           <p className="ext-warning">
@@ -1020,13 +1025,13 @@ export default function ExtensionsModal({ ext, chatId }) {
               }}
             >
               <summary>
-                Import {skill ? 'SKILL.md' : tab === 'MCP servers' ? 'mcp.json' : 'blueprint'} · drop file or
+                Import {skill ? 'SKILL.md or plain Markdown' : tab === 'MCP servers' ? 'mcp.json' : 'blueprint'} · drop file or
                 paste
               </summary>
               <input
                 aria-label="Choose import file"
                 type="file"
-                accept={skill ? '.md' : '.json'}
+                accept={skill ? '.md,.txt' : '.json'}
                 onChange={(e) => {
                   const file = e.target.files[0];
                   if (file) run(async () => importText(await file.text()));

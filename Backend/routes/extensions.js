@@ -5,7 +5,7 @@ import mammoth from 'mammoth';
 import { authenticate } from '../middleware/auth.js';
 import { Skill, Connector, McpServer, ToolExecutionLog } from '../models/extensions.js';
 import Chat from '../models/Chat.js';
-import { builtins, skillSchema, parseSkill, exportSkill, compile } from '../services/skillResolver.js';
+import { builtins, normalizeSkill, parseSkill, exportSkill, compile } from '../services/skillResolver.js';
 import { appAvailability, appConfig, appKey, returnOrigin, tokenApps } from '../services/appDirectory.js';
 import {
   prepareSource,
@@ -39,7 +39,7 @@ const wrap = (fn) => async (req, res) => {
   } catch (err) {
     const message =
       err.code === 11000
-        ? 'That name is in use.'
+        ? req.path === '/skills' ? 'That slash command is already in use. Choose another.' : 'That name is in use.'
         : err.name === 'ZodError'
           ? 'Check field ' + err.issues[0].path.join('.')
           : err.expose || err.message?.startsWith('Configure CONNECTOR')
@@ -234,13 +234,13 @@ router.post(
 );
 router.post(
   '/skills/preview',
-  wrap(({ body }) => ({ text: compile(skillSchema.parse(body.skill), body.values) })),
+  wrap(({ body }) => ({ text: compile(normalizeSkill(body.skill), body.values) })),
 );
 router.post(
   '/skills',
   wrap(async ({ userId, body }) => {
-    const data = skillSchema.parse(body);
-    if (builtins.some((b) => b.slug === data.slug)) throw new Error('Reserved slug');
+    const data = normalizeSkill(body);
+    if (builtins.some((b) => b.slug === data.slug)) throw Object.assign(new Error('That command is built in. Choose a different command.'), { expose: true });
     const row = body._id ? await Skill.findOne({ _id: String(body._id), userId }) : new Skill({ userId });
     if (!row) throw new Error('Skill missing');
     if (row.data) row.versions = [row.data, ...row.versions].slice(0, 5);
