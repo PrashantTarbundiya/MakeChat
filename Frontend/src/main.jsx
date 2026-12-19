@@ -29,6 +29,7 @@ export const Root = () => {
         <GoogleAnalytics />
         <Toaster
           position="top-right"
+          containerStyle={{ top: 'var(--notice-top, 16px)' }}
           toastOptions={{
             duration: 4000,
             style: {

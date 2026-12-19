@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { historyPage, historyResult } from '../utils/chatHistory.js';
+import { historyOrder, historyPage, historyResult } from '../utils/chatHistory.js';
 import { relayCompletion } from '../utils/providerStream.js';
 
 test('cursor uses the last included ID as a tie breaker, preserving the user filter', () => {
@@ -49,4 +49,22 @@ test('provider relay handles fragmented UTF-8, honors backpressure, and emits de
   };
   assert.equal(await relayCompletion(body, res, new AbortController().signal), 'one🌏three');
   assert.deepEqual(output, ['one', '🌏', 'three']);
+});
+
+test('pinned history transitions into regular chats without losing newer unpinned rows', () => {
+  assert.deepEqual(historyOrder, { pinned: -1, updatedAt: -1, _id: -1 });
+  const pinned = { _id: 'a'.repeat(24), updatedAt: new Date(100), pinned: true };
+  const regular = { _id: 'b'.repeat(24), updatedAt: new Date(200) };
+  const cursor = historyResult([pinned, regular], 1).nextCursor;
+  const { filter } = historyPage('owner', { cursor, q: 'plan' });
+  assert.equal(filter.userId, 'owner');
+  assert.equal(filter.title.$regex, 'plan');
+  assert.deepEqual(filter.$or, [
+    { pinned: true, $or: [{ updatedAt: { $lt: pinned.updatedAt } },
+      { updatedAt: pinned.updatedAt, _id: { $lt: pinned._id } }] },
+    { pinned: null },
+  ]);
+  const next = historyResult([regular, {}], 1).nextCursor;
+  assert.equal(historyPage('owner', { cursor: next }).filter.pinned, null);
+  assert.equal(historyPage('owner', { cursor: 'p:' + cursor }), null);
 });

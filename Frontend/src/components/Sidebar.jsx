@@ -1,474 +1,273 @@
-import { expireSession } from '../utils/session';
-import { useState, useEffect, useMemo } from 'react';
-import { Menu, X, Plus, MessageSquare, LayoutGrid, Trash2, Edit2, Share2, MoreVertical, Search, Sparkles } from 'lucide-react';
-import { motion as Motion, AnimatePresence } from 'framer-motion';
-import { ModelsModal } from './ModelsModal';
-import { fetchWithRetry } from '../utils/apiFetch';
-import { useChatHistory } from './useChatHistory';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ChevronDown, Ellipsis, Folder, FolderInput, LayoutGrid, MessageSquare,
+  Pencil, Pin, PinOff, Plus, Search, Settings2, Share2, Shapes, SquarePen, Trash2,
+} from 'lucide-react';
 import toast from 'react-hot-toast';
+import { connection, fetchWithRetry } from '../utils/apiFetch';
+import { expireSession } from '../utils/session';
+import { groupChats } from '../utils/sidebar';
+import { workspace } from '../utils/workspace';
+import { ModelsModal } from './ModelsModal';
+import { ChatSearch } from './ChatSearch';
+import { SidebarResize } from './SidebarResize';
+import { useChatHistory } from './useChatHistory';
+import './sidebar.css';
 
-// ─── Time-bucket helpers ──────────────────────────────────────────────────────
-function getTimeBucket(dateStr) {
-  if (!dateStr) return 'Older';
-  const now = new Date();
-  const date = new Date(dateStr);
-  const diffMs = now - date;
-  const diffDays = diffMs / (1000 * 60 * 60 * 24);
-
-  if (diffDays < 1) return 'Today';
-  if (diffDays < 2) return 'Yesterday';
-  if (diffDays < 7) return 'Last 7 Days';
-  if (diffDays < 30) return 'Last 30 Days';
-
-  // Older — group by "Month Year"
-  return date.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
-}
-
-// Ordered bucket labels (for display priority)
-const BUCKET_ORDER = ['Today', 'Yesterday', 'Last 7 Days', 'Last 30 Days'];
-
-function groupChatsByTime(chats) {
-  const groups = {};
-  for (const chat of chats) {
-    const bucket = getTimeBucket(chat.updatedAt || chat.createdAt);
-    if (!groups[bucket]) groups[bucket] = [];
-    groups[bucket].push(chat);
-  }
-
-  // Sort bucket keys: known ones first in order, then month-year buckets newest first
-  const keys = Object.keys(groups);
-  keys.sort((a, b) => {
-    const ai = BUCKET_ORDER.indexOf(a);
-    const bi = BUCKET_ORDER.indexOf(b);
-    if (ai !== -1 && bi !== -1) return ai - bi;
-    if (ai !== -1) return -1;
-    if (bi !== -1) return 1;
-    // Both are month-year strings — parse and sort newest first
-    return new Date(b) - new Date(a);
+async function updateChat(id, action, body) {
+  const token = localStorage.getItem('token');
+  const response = await fetchWithRetry(`${import.meta.env.VITE_API_URL}/api/chat/${id}${action}`, {
+    method: body ? 'PUT' : 'DELETE',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
   });
-
-  return keys.map(key => ({ label: key, chats: groups[key] }));
+  if (response.status === 401) expireSession(token);
+  if (!response.ok) throw new Error(response.status === 404 ? 'Chat or project unavailable' : 'Could not update chat');
+  if (body) return response.json();
 }
 
-// ─── Component ────────────────────────────────────────────────────────────────
-export const Sidebar = ({ user, onNewChat, onDeleted, onSelectChat, currentChatId, backgroundGenerations, refreshTrigger, isOpen, setIsOpen, onOpenSettings, onExtensions }) => {
-  const [menuOpen, setMenuOpen] = useState(null);
-  const [editingId, setEditingId] = useState(null);
-  const [editTitle, setEditTitle] = useState('');
-  const [deleteConfirm, setDeleteConfirm] = useState(null);
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [modelsOpen, setModelsOpen] = useState(false);
+function ChatDialog({ action, projects, onClose, onSubmit, busy, error }) {
+  const { kind, chat } = action;
+  const [value, setValue] = useState(kind === 'Move' ? chat.projectId || '' : chat.title);
+  const deleting = kind === 'Delete';
+  return (
+    <dialog className="sidebar-dialog" aria-labelledby="action-title"
+      ref={node => { if (node && !node.open) node.showModal(); }}
+      onCancel={event => { event.preventDefault(); if (!busy) onClose(); }}>
+      <form onSubmit={event => { event.preventDefault(); onSubmit(value.trim()); }}>
+        <h2 id="action-title">{kind} chat{deleting ? '?' : ''}</h2>
+        {deleting ? <p>“{chat.title}” will be permanently deleted.</p>
+          : kind === 'Rename' ? <input aria-label="Chat title" autoFocus required maxLength={256}
+            value={value} onChange={event => setValue(event.target.value)} />
+          : <>
+            <label>Project
+              <select autoFocus value={value} onChange={event => setValue(event.target.value)}>
+                <option value="">No project</option>
+                {projects.map(project => <option key={project._id} value={project._id}>{project.name}</option>)}
+              </select>
+            </label>
+            <p>The chat stays private. Future replies use the selected project’s instructions.</p>
+          </>}
+        {error && <div role="alert" className="mt-3 text-rose-300">{error}</div>}
+        <div className="dialog-actions">
+          <button type="button" autoFocus={deleting} disabled={busy} onClick={onClose}>Cancel</button>
+          <button className={deleting ? 'danger' : 'confirm'} disabled={busy ||
+            (kind === 'Rename' && !value.trim()) || (kind === 'Move' && value === (chat.projectId || ''))}>
+            {busy ? 'Working…' : kind}
+          </button>
+        </div>
+      </form>
+    </dialog>
+  );
+}
 
-  const query = searchQuery.trim();
-  const { chats, change, status, reload, more } = useChatHistory(user?.id, query, refreshTrigger);
-  const groupedChats = useMemo(() => groupChatsByTime(chats), [chats]);
-  const paging = status !== 'loading' && (status === 'failed' || more) ? (
-    <button className="w-full py-3 text-sm text-emerald-400" onClick={status === 'failed' ? reload : more}>
-      {status === 'failed' ? 'Retry loading chats' : 'Load more chats'}
-    </button>
-  ) : null;
+export function Sidebar({
+  user, onNewChat, onDeleted, onSelectChat, currentChatId, backgroundGenerations, refreshTrigger,
+  isOpen, setIsOpen, onOpenSettings, onExtensions, projectId, projectRevision,
+  onStart, onProject, onMove, onShare,
+}) {
+  const [modelsOpen, setModelsOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [projects, setProjects] = useState([]);
+  const [projectError, setProjectError] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const [expanded, setExpanded] = useState(true);
+  const [showAll, setShowAll] = useState(false);
+  const [menuChat, setMenuChat] = useState(null);
+  const [action, setAction] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [dialogError, setDialogError] = useState('');
+  const menu = useRef(null);
+  const signedIn = !!user?.id && user.id !== 'guest';
+  const history = useChatHistory(user?.id, '', refreshTrigger);
+  const { chats, change, status, reload, more } = history;
+  const groups = useMemo(() => groupChats(chats), [chats]);
+  const names = useMemo(() => new Map(projects.map(p => [p._id, p.name])), [projects]);
 
   useEffect(() => {
-    if (!menuOpen) return; // only listen when a context menu is actually open
-    const handleClick = () => setMenuOpen(null);
-    document.addEventListener('click', handleClick);
-    return () => document.removeEventListener('click', handleClick);
-  }, [menuOpen]);
+    if (!signedIn) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    connection.wait(signal).then(() => workspace('/projects', undefined, 'GET', signal))
+      .then(rows => {
+        if (signal.aborted) return;
+        if (!Array.isArray(rows)) throw new Error();
+        setProjects(rows);
+        setProjectError(false);
+      })
+      .catch(() => { if (!signal.aborted) setProjectError(true); });
+    return () => controller.abort();
+  }, [signedIn, user?.id, projectRevision, retry]);
 
-  // ── Delete ───────────────────────────────────────────────────────────────
-  const deleteChat = async (chatId) => {
-    setDeleteConfirm(null);
-    setMenuOpen(null);
+  function dismissDrawer() {
+    if (!matchMedia('(min-width: 1024px)').matches) setIsOpen(false);
+  }
 
-    // Optimistic UI update — no refetch
-    change(prev => {
-      const updated = prev.filter(c => c._id !== chatId);
-      return updated;
-    });
+  useEffect(() => {
+    if (!signedIn || modelsOpen || action) return;
+    function shortcut(event) {
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'k' || event.altKey || event.shiftKey) return;
+      if (event.defaultPrevented || document.querySelector('dialog[open], [role="dialog"]')) return;
+      event.preventDefault();
+      if (!matchMedia('(min-width: 1024px)').matches) setIsOpen(false);
+      setSearchOpen(true);
+    }
+    window.addEventListener('keydown', shortcut);
+    return () => window.removeEventListener('keydown', shortcut);
+  }, [signedIn, modelsOpen, action, setIsOpen]);
 
+  function openMenu(event, chat) {
+    const panel = menu.current;
+    if (panel.matches(':popover-open') && menuChat?._id === chat._id) {
+      panel.hidePopover();
+      return;
+    }
+    setMenuChat(chat);
+    const rect = event.currentTarget.getBoundingClientRect();
+    panel.style.left = Math.max(8, rect.right - 200) + 'px';
+    panel.style.top = Math.max(8, rect.bottom + 232 < window.innerHeight ? rect.bottom + 4 : rect.top - 224) + 'px';
+    panel.showPopover();
+    panel.querySelector('button')?.focus();
+  }
+
+  async function commit(kind, chat, value) {
+    if (busy) return;
+    setBusy(true);
+    setDialogError('');
     try {
-      const token = localStorage.getItem('token');
-      if (!token) return;
-      const response = await fetchWithRetry(`${import.meta.env.VITE_API_URL}/api/chat/${chatId}`, {
-        method: 'DELETE',
-        headers: { 'Authorization': `Bearer ${token}` }
-      });
-      if (response.status === 401) { expireSession(token); return; }
-      if (!response.ok) {
-        throw new Error(`Failed to delete chat (${response.status})`);
+      if (kind === 'Delete') {
+        await updateChat(chat._id, '');
+        change(rows => rows.filter(row => row._id !== chat._id));
+        onDeleted(chat._id);
+      } else if (kind === 'Rename') {
+        await updateChat(chat._id, '/rename', { title: value });
+        change(rows => rows.map(row => row._id === chat._id ? { ...row, title: value } : row));
+      } else {
+        const patch = kind === 'Move' ? { projectId: value || null } : { pinned: !chat.pinned };
+        const saved = await updateChat(chat._id, '/organization', patch);
+        if (kind === 'Move') onMove(chat._id, saved.projectId);
+        // Rebuild the cursor when a row crosses the pinned / recent boundary.
+        if (kind === 'Pin') reload();
+        else change(rows => rows.map(row => row._id === chat._id ? { ...row, ...saved } : row));
+        toast.success(kind === 'Move' ? 'Chat moved' : saved.pinned ? 'Chat pinned' : 'Chat unpinned');
       }
-
-      onDeleted(chatId);
+      setAction(null);
     } catch (error) {
-      console.error('Failed to delete chat:', error);
-      toast.error('Server is waking up or unavailable — could not delete chat.');
-      reload();
+      if (kind === 'Pin') toast.error(error.message || 'Could not update chat');
+      else setDialogError(error.message || 'Could not update chat');
+    } finally {
+      setBusy(false);
     }
-  };
+  }
 
-  // ── Rename ───────────────────────────────────────────────────────────────
-  const startRename = (chat) => {
-    setEditingId(chat._id);
-    setEditTitle(chat.title);
-    setMenuOpen(null);
-  };
-
-  const saveRename = async (chatId) => {
-    if (!editTitle.trim()) return;
-    // Optimistic update
-    change(prev => {
-      const updated = prev.map(c => c._id === chatId ? { ...c, title: editTitle } : c);
-      return updated;
-    });
-    setEditingId(null);
-
-    try {
-      const token = localStorage.getItem('token');
-      if (!token) return;
-      const response = await fetch(`${import.meta.env.VITE_API_URL}/api/chat/${chatId}/rename`, {
-        method: 'PUT',
-        headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title: editTitle })
-      });
-      if (response.status === 401) { expireSession(token); return; }
-      if (!response.ok) throw new Error('Rename failed');
-    } catch {
-      toast.error('Failed to rename chat');
-      reload();
-    }
-  };
-
-  // ── Select chat — skip if already active ─────────────────────────────────
-  const handleSelectChat = (chatId) => {
-    if (chatId === currentChatId) return; // Already loaded, do nothing
-    onSelectChat(chatId);
-  };
-
+  function choose(kind) {
+    menu.current.hidePopover();
+    if (kind === 'Share') onShare(menuChat._id);
+    else if (kind === 'Pin') commit(kind, menuChat);
+    else { setDialogError(''); setAction({ kind, chat: menuChat }); }
+  }
 
   return (
     <>
-      <div className={`fixed left-0 top-0 h-full bg-black text-white transition-transform duration-300 z-40 ${
-        isOpen ? 'translate-x-0' : '-translate-x-full'
-      } w-64 flex flex-col border-r border-white/10`}>
-        <div className="h-[50px]" />
-        <div className="p-3 sm:p-4 border-b border-white/10 space-y-2">
-          <button
-            onClick={onNewChat}
-            className="w-full flex items-center gap-2 px-3 sm:px-4 py-2 bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors text-sm font-medium group"
-          >
-            <Plus className="w-4 sm:w-5 h-4 sm:h-5 transition-transform duration-300 group-hover:rotate-90" />
-            New Chat
-          </button>
-          <button
-            onClick={() => { setSearchOpen(true); setSearchQuery(''); }}
-            className="w-full flex items-center gap-2 px-3 sm:px-4 py-2 bg-white/10 hover:bg-white/20 rounded-lg transition-colors text-sm group"
-          >
-            <Search className="w-4 sm:w-5 h-4 sm:h-5 transition-all duration-300 group-hover:-rotate-12 group-hover:scale-110" />
-            Search
-          </button>
-          <button
-            onClick={() => setModelsOpen(!modelsOpen)}
-            className="w-full flex items-center gap-2 px-3 sm:px-4 py-2 bg-white/5 hover:bg-white/10 hover:text-emerald-400 rounded-lg transition-colors text-sm group"
-          >
-            <Sparkles className="w-4 sm:w-5 h-4 sm:h-5 transition-all duration-300 group-hover:rotate-12 group-hover:scale-110 group-hover:text-emerald-400" />
-            Models
-          </button>
-          {onExtensions && <button onClick={onExtensions} className="ext-entry flex w-full items-center gap-2 rounded-lg bg-white/5 px-3 sm:px-4 py-2 text-sm">
-            <LayoutGrid className="w-4 h-4 sm:w-5 sm:h-5"/> Apps
+      <button className="side-backdrop fixed inset-0 bg-black/60 z-30 lg:hidden" aria-label="Close sidebar"
+        inert={!isOpen} onClick={() => setIsOpen(false)} />
+      <aside id="chat-sidebar" aria-label="Chat history" inert={!isOpen}
+        onKeyDown={e => {
+          if (e.key !== 'Escape' || menu.current.matches(':popover-open')) return;
+          setIsOpen(false);
+        }}>
+        <div className="side-tools">
+          <button className="side-row side-new" onClick={() => { dismissDrawer(); onNewChat(); }}><SquarePen />New chat</button>
+          <button className="side-row" onClick={() => { dismissDrawer(); setModelsOpen(true); }}><Shapes />Models</button>
+          {onExtensions && <button className="side-row" onClick={() => { dismissDrawer(); onExtensions(); }}><LayoutGrid />Apps</button>}
+          {signedIn && <button className="side-row" aria-haspopup="dialog" aria-keyshortcuts="Control+k Meta+k"
+            onClick={() => { dismissDrawer(); setSearchOpen(true); }}>
+            <Search />Search chats
+            <kbd aria-hidden="true" className="ml-auto hidden text-xs font-sans text-zinc-400 lg:inline">
+              {/Mac/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'}
+            </kbd>
           </button>}
         </div>
 
-        {/* ── Chat list with time categories ── */}
-        <div className="flex-1 overflow-y-auto p-3 sm:p-4 scrollbar-thin scrollbar-thumb-white/10 scrollbar-track-transparent">
-          {!user || user.id === 'guest' ? (
-            <div className="text-gray-400 text-sm text-center py-4">Login to save chat history</div>
-          ) : chats.length === 0 && !paging ? (
-            <div className="text-gray-400 text-sm text-center py-4">No chats yet</div>
-          ) : (
-            <div className="space-y-4">
-              {groupedChats.map(({ label, chats: groupChats }) => (
-                <div key={label}>
-                  {/* Section header */}
-                  <div className="flex items-center gap-2 mb-1.5 px-1">
-                    <span className="text-[10px] font-bold tracking-widest uppercase text-gray-600 whitespace-nowrap">
-                      {label}
-                    </span>
-                    <div className="flex-1 h-px bg-white/[0.06]" />
-                  </div>
-                  <div className="space-y-0.5">
-                    {groupChats.map(chat => (
-                      <div
-                        key={chat._id}
-                        className={`relative group flex items-center gap-2 px-3 py-2 rounded-lg transition-colors ${
-                          currentChatId === chat._id
-                            ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
-                            : 'hover:bg-white/5 text-gray-400 hover:text-white'
-                        }`}
-                      >
-                        {editingId === chat._id ? (
-                          <input
-                            autoFocus
-                            value={editTitle}
-                            onChange={(e) => setEditTitle(e.target.value)}
-                            onBlur={() => saveRename(chat._id)}
-                            onKeyDown={(e) => e.key === 'Enter' && saveRename(chat._id)}
-                            className="flex-1 bg-white/10 px-2 py-1 rounded text-sm outline-none"
-                          />
-                        ) : (
-                          <>
-                            <button
-                              onClick={() => handleSelectChat(chat._id)}
-                              className="flex items-center gap-2 flex-1 min-w-0 text-left"
-                            >
-                              <MessageSquare className="w-4 h-4 flex-shrink-0" />
-                              <span className="truncate text-sm">{chat.title}</span>
-                              {backgroundGenerations?.has(chat._id) && chat._id !== currentChatId && (
-                                <span className="w-2 h-2 bg-emerald-500 rounded-full animate-pulse flex-shrink-0" />
-                              )}
-                            </button>
-                            <button
-                              onClick={(e) => { e.stopPropagation(); setMenuOpen(menuOpen === chat._id ? null : chat._id); }}
-                              className="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 p-1 hover:bg-white/10 rounded"
-                            >
-                              <MoreVertical className="w-4 h-4" />
-                            </button>
-                            {menuOpen === chat._id && (
-                              <div
-                                className="absolute right-0 top-full mt-1 bg-[#2A2B2E] rounded-lg shadow-lg py-1 z-50 w-40"
-                                onClick={(e) => e.stopPropagation()}
-                              >
-                                <button
-                                  onClick={(e) => { e.stopPropagation(); startRename(chat); }}
-                                  className="w-full flex items-center gap-2 px-3 py-2 hover:bg-white/10 text-sm text-left"
-                                >
-                                  <Edit2 className="w-4 h-4" /> Rename
-                                </button>
-                                <button
-                                  onClick={async (e) => {
-                                    e.stopPropagation();
-                                    try {
-                                      const token = localStorage.getItem('token');
-                                      if (!token || !user || user.id === 'guest') { window.location.href = '/login'; return; }
-                                      const response = await fetch(`${import.meta.env.VITE_API_URL}/api/chat/${chat._id}/share`, {
-                                        method: 'POST',
-                                        headers: { 'Authorization': `Bearer ${token}` }
-                                      });
-                                      if (response.status === 401) { expireSession(token); return; }
-                                      if (response.ok) {
-                                        const data = await response.json();
-                                        const shareUrl = `${window.location.origin}/share/${data.shareToken}`;
-                                        if (navigator.share) await navigator.share({ url: shareUrl, title: chat.title });
-                                        else { navigator.clipboard.writeText(shareUrl); alert('Share link copied to clipboard!'); }
-                                      }
-                                    } catch (error) { console.error('Share failed:', error); }
-                                    setMenuOpen(null);
-                                  }}
-                                  className="w-full flex items-center gap-2 px-3 py-2 hover:bg-white/10 text-sm text-left"
-                                >
-                                  <Share2 className="w-4 h-4" /> Share
-                                </button>
-                                <button
-                                  onClick={(e) => { e.stopPropagation(); setDeleteConfirm(chat._id); setMenuOpen(null); }}
-                                  className="w-full flex items-center gap-2 px-3 py-2 hover:bg-red-500/20 text-sm text-red-400 text-left"
-                                >
-                                  <Trash2 className="w-4 h-4" /> Delete
-                                </button>
-                              </div>
-                            )}
-                          </>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              ))}
-              {paging}
+        <div className="side-scroll" onScroll={() => menu.current?.hidePopover?.()}>
+          {signedIn && <section aria-label="Projects">
+            <div className="side-heading">
+              {projects.length ? (
+                <button aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+                  Projects <ChevronDown className={expanded ? '' : '-rotate-90'} />
+                </button>
+              ) : <h2>Projects</h2>}
+              <button className="side-icon" aria-label="New project" title="New project"
+                onClick={() => { dismissDrawer(); onProject('', true); }}><Plus /></button>
             </div>
-          )}
+            {(expanded || !projects.length) && <>
+              {projects.slice(0, showAll ? projects.length : 4).map(project =>
+                <div className="side-row" key={project._id} data-current={projectId === project._id}>
+                  <button className="side-target" title={project.name}
+                    onClick={() => { dismissDrawer(); onProject(project._id); }}>
+                    <Folder /><span>{project.name}</span>
+                  </button>
+                  <button className="side-icon" aria-label={`New chat in ${project.name}`} title="New chat in project"
+                    onClick={() => { dismissDrawer(); onStart('/chat?project=' + project._id); }}><SquarePen /></button>
+                </div>)}
+              {projects.length > 4 && <button className="side-link" onClick={() => setShowAll(!showAll)}>
+                {showAll ? 'Show fewer' : `Show all ${projects.length} projects`}
+              </button>}
+              {projectError && <button className="side-link" onClick={() => setRetry(n => n + 1)}>Retry loading projects</button>}
+            </>}
+          </section>}
+
+          {groups.map(([label, rows]) => (
+            <section key={label} aria-label={label}>
+              <h2 className="side-heading">{label}</h2>
+              {rows.map(chat => {
+                const current = currentChatId === chat._id;
+                const project = names.get(chat.projectId);
+                const Icon = chat.pinned ? Pin : chat.projectId ? Folder : MessageSquare;
+                return (
+                  <div key={chat._id} className="side-row" data-current={current}>
+                    <button className="side-target" aria-current={current ? 'page' : undefined}
+                      title={project ? `${project} / ${chat.title}` : chat.title}
+                      onClick={() => { dismissDrawer(); if (!current) onSelectChat(chat._id); }}>
+                      <Icon /><span>{chat.title}</span>
+                      {backgroundGenerations?.has(chat._id) && !current && <i aria-label="Generating" />}
+                    </button>
+                    <button className="side-icon side-more" aria-label={`Options for ${chat.title}`}
+                      disabled={busy} onClick={event => openMenu(event, chat)}><Ellipsis /></button>
+                  </div>
+                );
+              })}
+            </section>
+          ))}
+          {status === 'loading' && <p className="side-note" role="status">Loading chats…</p>}
+          {status === 'ready' && !chats.length && <p className="side-note">No saved chats yet</p>}
+          {status === 'failed' && <button className="side-link" onClick={reload}>Retry loading chats</button>}
+          {status === 'ready' && more && <button className="side-link" onClick={more}>Load more chats</button>}
         </div>
 
-        <div className="p-3 sm:p-4 border-t border-white/10">
-          {!user || user.id === 'guest' ? (
-            <div className="space-y-2">
-              <a href="/login" className="w-full block text-center px-3 sm:px-4 py-2 bg-blue-500 hover:bg-blue-600 rounded-lg transition-colors text-white text-sm">Login</a>
-              <a href="/signup" className="w-full block text-center px-3 sm:px-4 py-2 bg-white/10 hover:bg-white/20 rounded-lg transition-colors text-white text-sm">Sign Up</a>
-            </div>
-          ) : (
-            <button
-              onClick={onOpenSettings}
-              className="w-full flex items-center gap-3 px-3 py-2 hover:bg-white/5 hover:text-emerald-400 rounded-lg transition-colors text-white"
-            >
-              {user.avatar ? (
-                <img src={user.avatar} alt={user.name} className="w-8 h-8 rounded-full object-cover" referrerPolicy="no-referrer" />
-              ) : (
-                <div className="w-8 h-8 rounded-full bg-gradient-to-br from-blue-500 to-purple-600 flex items-center justify-center text-white font-semibold text-sm">
-                  {user.name?.charAt(0)?.toUpperCase() || 'U'}
-                </div>
-              )}
-              <span className="text-sm flex-1 text-left truncate">{user.name || 'User'}</span>
-            </button>
-          )}
+        <footer>
+          {signedIn ? <button className="side-account" onClick={() => { dismissDrawer(); onOpenSettings(); }}>
+            {user.avatar ? <img src={user.avatar} alt="" referrerPolicy="no-referrer" /> : <b>{user.name?.[0]?.toUpperCase() || 'U'}</b>}
+            <span>{user.name || 'User'}</span><Settings2 />
+          </button> : <div className="side-shortcuts"><a className="side-row" href="/login">Log in</a><a className="side-row" href="/signup">Sign up</a></div>}
+        </footer>
+        <SidebarResize />
+        <div className="side-menu" popover="auto" ref={menu} role="group" aria-label="Chat options">
+          <button onClick={() => choose('Pin')}>{menuChat?.pinned ? <PinOff /> : <Pin />}{menuChat?.pinned ? 'Unpin chat' : 'Pin chat'}</button>
+          <button onClick={() => choose('Move')}><FolderInput />Move to project</button>
+          <button onClick={() => choose('Rename')}><Pencil />Rename</button>
+          <button onClick={() => choose('Share')}><Share2 />Share</button>
+          <button className="side-danger" onClick={() => choose('Delete')}><Trash2 />Delete</button>
         </div>
-      </div>
-
-      {isOpen && (
-        <div onClick={() => setIsOpen(false)} className="fixed inset-0 bg-black/50 z-30 lg:hidden" />
-      )}
-
+      </aside>
+      {searchOpen && signedIn && <ChatSearch
+        userId={user.id} history={history} projectNames={names} revision={refreshTrigger}
+        onClose={() => setSearchOpen(false)}
+        onSelect={id => { if (id !== currentChatId) onSelectChat(id); }}
+      />}
+      {action && <ChatDialog error={dialogError} action={action} projects={projects} onClose={() => setAction(null)}
+        busy={busy} onSubmit={value => commit(action.kind, action.chat, value)} />}
       <ModelsModal isOpen={modelsOpen} onClose={() => setModelsOpen(false)} onSelectModel={onSelectChat} />
-
-      {/* ── Search modal ── */}
-      <AnimatePresence>
-        {searchOpen && (
-          <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 sm:p-6 overflow-hidden">
-            <Motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              className="absolute inset-0 bg-black/70 backdrop-blur-md"
-              onClick={() => { setSearchOpen(false); setSearchQuery(''); }}
-            />
-            <Motion.div
-              initial={{ opacity: 0, scale: 0.95, y: 20 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95, y: 20 }}
-              transition={{ type: 'spring', duration: 0.5, bounce: 0.3 }}
-              className="bg-[#0f1014]/90 backdrop-blur-2xl border border-white/10 rounded-3xl p-6 sm:p-8 w-full max-w-[850px] max-h-[85vh] mx-auto flex flex-col shadow-[0_0_50px_rgba(0,0,0,0.5)] relative overflow-hidden"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="absolute top-0 right-0 left-0 h-px bg-gradient-to-r from-transparent via-white/20 to-transparent" />
-
-              <div className="flex items-center justify-between mb-8 relative z-10">
-                <div className="flex items-center gap-4">
-                  <div className="p-2.5 rounded-xl bg-white/[0.03] border border-white/5 shadow-inner">
-                    <Search className="w-6 h-6 text-emerald-400" />
-                  </div>
-                  <div>
-                    <h3 className="text-2xl font-bold bg-gradient-to-r from-white to-gray-400 bg-clip-text text-transparent tracking-tight">Search Chats</h3>
-                    <p className="text-sm text-gray-500 mt-1.5 font-medium">Browse your entire conversation archive</p>
-                  </div>
-                </div>
-                <button
-                  onClick={() => { setSearchOpen(false); setSearchQuery(''); }}
-                  className="p-2.5 rounded-full hover:bg-white/10 text-gray-400 hover:text-white transition-all hover:rotate-90 duration-300"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-
-              <div className="relative mb-6">
-                <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-500" />
-                <input
-                  autoFocus
-                  type="text"
-                  maxLength={256}
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Type to search conversations..."
-                  className="w-full pl-12 pr-4 py-4 bg-black/40 border border-white/10 focus:border-emerald-500/40 rounded-2xl text-white placeholder-gray-500 outline-none transition-all duration-300 focus:shadow-[0_0_20px_rgba(16,185,129,0.1)] text-base"
-                />
-              </div>
-
-              <div className="flex items-center gap-4 mb-4">
-                <h4 className="text-xs font-bold tracking-[0.2em] text-gray-400 uppercase">
-                  {searchQuery ? 'Search Results' : 'Recent Conversations'}
-                </h4>
-                <div className="h-px bg-gradient-to-r from-white/[0.08] to-transparent flex-1" />
-                <span className="text-xs text-gray-500 font-medium">{chats.length}{more ? '+' : ''} chats</span>
-              </div>
-
-              <div className="flex-1 overflow-y-auto pr-2 -mr-2 scrollbar-thin scrollbar-thumb-white/10 scrollbar-track-transparent pb-4">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  {chats.map((chat, idx) => (
-                    <Motion.button
-                      initial={{ opacity: 0, y: 10 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ delay: Math.min(idx * 0.04, 0.4) }}
-                      whileHover={{ scale: 1.02, y: -2 }}
-                      whileTap={{ scale: 0.98 }}
-                      key={chat._id}
-                      onClick={() => { handleSelectChat(chat._id); setSearchOpen(false); setSearchQuery(''); }}
-                      className="group relative flex items-start gap-4 p-5 bg-[#17181c] border border-white/[0.04] rounded-2xl text-left transition-all duration-300 overflow-hidden hover:border-emerald-500/30"
-                    >
-                      <div className="absolute inset-0 bg-gradient-to-br from-white/[0.03] to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300 pointer-events-none" />
-                      <div className="p-3 rounded-xl bg-black/40 border border-white/5 shadow-inner transition-colors duration-300 group-hover:bg-black/60 relative z-10">
-                        <MessageSquare className="w-5 h-5 text-gray-400 group-hover:text-emerald-400 transition-colors duration-300" />
-                      </div>
-                      <div className="relative z-10 pt-1 flex-1 min-w-0">
-                        <span className="block text-base tracking-wide text-gray-200 group-hover:text-white font-semibold transition-colors duration-300 truncate">
-                          {chat.title}
-                        </span>
-                        <span className="block text-[13px] text-gray-500 group-hover:text-gray-400 transition-colors leading-relaxed mt-1">
-                          {chat.updatedAt ? new Date(chat.updatedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'Chat'}
-                        </span>
-                      </div>
-                    </Motion.button>
-                  ))}
-                </div>
-
-                {paging}
-                {chats.length === 0 && !paging && searchQuery && (
-                  <Motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="text-center py-12">
-                    <div className="mx-auto w-14 h-14 rounded-2xl bg-[#17181c] border border-white/5 flex items-center justify-center mb-4">
-                      <Search className="w-7 h-7 text-gray-500" />
-                    </div>
-                    <p className="text-gray-300 font-semibold text-lg">No results found</p>
-                    <p className="text-sm text-gray-500 mt-2">Try different keywords to find your conversation</p>
-                  </Motion.div>
-                )}
-              </div>
-            </Motion.div>
-          </div>
-        )}
-      </AnimatePresence>
-
-      {/* ── Delete confirm modal ── */}
-      <AnimatePresence>
-        {deleteConfirm && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center px-4">
-            <Motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              className="absolute inset-0 bg-black/60 backdrop-blur-sm"
-              onClick={() => setDeleteConfirm(null)}
-            />
-            <Motion.div
-              initial={{ opacity: 0, scale: 0.95, y: 10 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95, y: 10 }}
-              className="relative z-10 w-full max-w-sm bg-[#0f1115] border border-white/5 rounded-2xl p-6 shadow-2xl overflow-hidden"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-red-500/20 via-red-500/50 to-red-500/20" />
-              <div className="flex items-start gap-4 mb-6">
-                <div className="w-10 h-10 rounded-xl bg-red-500/10 flex items-center justify-center flex-shrink-0">
-                  <Trash2 className="w-5 h-5 text-red-500" />
-                </div>
-                <div>
-                  <h3 className="text-lg font-semibold text-white mb-1">Delete Chat</h3>
-                  <p className="text-sm text-gray-400">This action cannot be undone. This will permanently delete your conversation history.</p>
-                </div>
-              </div>
-              <div className="flex gap-3 justify-end">
-                <button
-                  onClick={() => setDeleteConfirm(null)}
-                  className="px-4 py-2 bg-white/5 hover:bg-white/10 rounded-xl text-sm font-medium text-white transition-colors"
-                >
-                  Cancel
-                </button>
-                <button
-                  onClick={() => deleteChat(deleteConfirm)}
-                  className="px-4 py-2 bg-red-500 hover:bg-red-600 rounded-xl text-sm font-medium text-white shadow-lg shadow-red-500/20 transition-all hover:shadow-red-500/40"
-                >
-                  Delete Forever
-                </button>
-              </div>
-            </Motion.div>
-          </div>
-        )}
-      </AnimatePresence>
     </>
   );
-};
+}

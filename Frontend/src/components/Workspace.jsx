@@ -62,7 +62,7 @@ export default function Workspace({
   const [tab, setTab] = useState(initial.tab);
   const [projects, setProjects] = useState([]);
   const [scope, scopeTo] = useState(projectId || '');
-  const [project, setProject] = useState(null);
+  const [project, setProject] = useState(initial.create ? blank : null);
   const [assets, setAssets] = useState([]);
   const [asset, setAsset] = useState(initial.asset);
   const [refresh, reload] = useState(0);

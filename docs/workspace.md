@@ -18,7 +18,11 @@ Open the gauge beside Workspace. Its percentage estimates how much of the availa
 3. On an assistant reply, use **Branch from here** to continue in a separate chat. The branch copies visible messages through that reply without copying tool approvals or alternative answer versions.
 4. Use **Open as artifact** to edit a reply or its visual block or first fenced code block. Choose **Preview** for Markdown or static HTML. Use **Save** to keep the artifact in the selected space.
 
-Choose **Temporary chat** from Projects for a conversation that stays in the current tab. It skips chat saves, persistent uploads, memory, extension tools and per-chat usage metrics. **End** leaves the temporary chat. Model providers and any search services used still receive the necessary request data.
+Drag the sidebar edge to resize it on desktop. Double-click to reset. With the divider focused, use the arrow keys to resize or Enter to reset. MakeChat remembers the width in this browser.
+
+Use **Projects** in the sidebar to open a project, choose **+** to create one or use the compose icon next to a project to start a chat there. Open a conversation’s **…** menu for **Pin chat** or **Move to project**. Moving a chat keeps it private. Choose **No project** to move it back to personal history.
+
+Choose the ghost icon at the far right of the header to start **Temporary chat**. You can also open it from Projects. It skips automatic chat saves, persistent uploads, memory, extension tools and per-chat usage metrics. After a reply finishes, **Save** stores the transcript as a regular chat in history. It does not upload the original attachments. **End** discards the conversation after confirmation. Model providers and any search services used still receive the necessary request data.
 
 ## 3. Run tasks and code
 

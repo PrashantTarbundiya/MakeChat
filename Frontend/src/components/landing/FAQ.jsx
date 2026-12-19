@@ -6,7 +6,7 @@ const faqs = [
   ['Which apps can I connect?', 'Google Workspace covers Gmail, Drive, Calendar, Tasks, Docs, Sheets and Slides. You can also connect GitHub, Slack, Notion, Linear and Sentry. Availability depends on the server configuration and your account permissions.'],
   ['Can I control what a connected app does?', 'New connections ask before running a tool. Review the proposed action, adjust tool access under Manage and check Activity to see what ran. Advanced settings let you add MCP servers and custom tools.'],
   ['Can I bring my own skills?', 'Yes. Under Apps → Skills, import a SKILL.md file or paste plain Markdown. Check the draft and save it. Imported skills start without automatic activation or linked tools.'],
-  ['What happens in a temporary chat?', 'MakeChat skips saving the conversation, memory, persistent uploads and extension tools. The model and any search services you use still receive the information needed to answer.'],
+  ['What happens in a temporary chat?', 'Temporary chats stay out of history unless you choose Save. Memory, persistent uploads and extension tools are off while the chat is temporary. The model and any search services you use still receive the information needed to answer.'],
   ['Can I install MakeChat on my phone?', 'On supported browsers, use Install MakeChat or the browser’s Add to Home Screen option. The app opens straight to chat. Sending messages, running tools and generating media require an internet connection.'],
   ['Can I switch models during a conversation?', 'Yes. Open the model picker before your next message. The context gauge estimates how much of the selected model’s input space your conversation is using.'],
 ];

@@ -4,6 +4,8 @@ const chatSchema = new mongoose.Schema({
   userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
   projectId: {type:mongoose.Schema.Types.ObjectId, default:null},
   parentId: mongoose.Schema.Types.ObjectId,
+  // Unpinned rows omit this field, including existing chats.
+  pinned: Boolean,
   title: { type: String, default: 'New Chat' },
   activeSkills: [String],
   enabledMcpIds: [String],
@@ -38,5 +40,6 @@ const chatSchema = new mongoose.Schema({
 
 chatSchema.index({userId:1,projectId:1,updatedAt:-1});
 chatSchema.index({ userId: 1, updatedAt: -1, _id: -1 });
+chatSchema.index({ userId: 1, pinned: -1, updatedAt: -1, _id: -1 });
 
 export default mongoose.model('Chat', chatSchema);

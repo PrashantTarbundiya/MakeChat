@@ -38,7 +38,7 @@ Jun 8,192
 | Apps and skills | Connect Google Workspace, GitHub, Slack, Notion, Linear and Sentry. Select an app with `@` or invoke a skill with `/`. Import plain Markdown or `SKILL.md`. Advanced settings support MCP servers and custom tools. |
 | Installed app | Install from a supported browser over HTTPS. The app opens directly to chat. The service worker caches static resources and supplies an offline fallback. Chat, generation and connected services require a network connection. |
 
-Availability depends on the selected model, provider credentials and permissions. **Temporary chat** skips history, persistent uploads, memory and extension tools. Model and search providers still receive the data required to answer. Read the [workspace guide](docs/workspace.md) for sharing boundaries, job limits and context settings.
+Availability depends on the selected model, provider credentials and permissions. **Temporary chat** stays out of history unless you choose **Save**. Temporary turns skip persistent uploads, memory and extension tools. Model and search providers still receive the data required to answer. Read the [workspace guide](docs/workspace.md) for sharing boundaries, job limits and context settings.
 
 ## Run locally
 

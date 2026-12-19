@@ -11,13 +11,15 @@ export function useConversation(user, isShared, extensions, options) {
   const navigate = useNavigate();
   const [params]=useSearchParams();
   const temporary=!isShared && !chatId && params.get('temporary')==='1';
-  const draftProject=!chatId && !isShared ? params.get('project') : null;
+  const draftProject=!temporary && !chatId && !isShared ? params.get('project') : null;
   const draft=temporary || !!draftProject;
   const key = temporary ? 'temporary' : draftProject ? 'project/'+draftProject : isShared ? `shared/${token}` : chatId || '';
   const [view, setView] = useState({ key: '', messages: [] });
   const [active, setActive] = useState(new Map());
   const runs = useRef(new Map());
   const currentKey = useRef(key);
+  const [savingTemporary, setSavingTemporary] = useState(false);
+  const saving = useRef(false);
   const [revision, setRevision] = useState(0);
   const refresh = () => setRevision(value => value + 1);
   const [writes] = useState(() => createSaveQueue(saveChat, refresh, () =>
@@ -82,7 +84,7 @@ export function useConversation(user, isShared, extensions, options) {
       return;
     }
     const jobs = runs.current;
-    if (opening || jobs.has(key)) return;
+    if (opening || saving.current || jobs.has(key)) return;
     const prompt = promptFor(text, previous?.mode);
     const job = createGeneration(model, prompt.mode, messages, prompt.content);
     job.projectId=view.projectId;
@@ -139,6 +141,31 @@ export function useConversation(user, isShared, extensions, options) {
     }
   }
 
+  async function saveTemporary() {
+    if (!temporary || opening || !messages.length || runs.current.has(key) || saving.current) return;
+    saving.current = true;
+    setSavingTemporary(true);
+    try {
+      // Only this explicit action promotes the in-memory transcript to a regular chat.
+      const chat = await saveChat(null, messages, AbortSignal.timeout(30000));
+      if (!chat?._id) throw new Error('Missing saved chat');
+      refresh();
+      if (currentKey.current === key) navigate('/chat/' + chat._id, { replace: true });
+      toast.success('Saved to chat history');
+    } catch {
+      toast.error('Could not confirm the save. Check your history before retrying.');
+    } finally {
+      saving.current = false;
+      setSavingTemporary(false);
+    }
+  }
+
+  function movedChat(id, projectId) {
+    const running = runs.current.get(id);
+    if (running) running.projectId = projectId;
+    setView(old => old.key === id ? { ...old, projectId } : old);
+  }
+
   function decide(approvalId, decision) {
     const previous = messages.at(-1);
     if (!chatId || !previous?.toolCalls?.some(c=>c.status==='pending' && c.approvalId===approvalId)) return;
@@ -163,6 +190,6 @@ export function useConversation(user, isShared, extensions, options) {
     if (id === currentKey.current) navigate('/chat', { replace: true });
   }
 
-  return { temporary,projectId:opening?null:view.projectId,messages, run, opening, send, selectVersion, revision, active, discard, decide,
+  return { temporary, saveTemporary, savingTemporary, movedChat, projectId:opening?null:view.projectId,messages, run, opening, send, selectVersion, revision, active, discard, decide,
     stop: () => run?.controller.abort() };
 }

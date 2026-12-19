@@ -1,0 +1,66 @@
+.chat-search {
+  width: min(600px, calc(100vw - 24px));
+  max-width: none;
+  margin: auto;
+  padding: 0;
+  border: 1px solid #333836;
+  border-radius: 20px;
+  background: #121515;
+  color: #edf1ef;
+  box-shadow: 0 16px 60px #0008;
+  overflow: hidden;
+}
+.chat-search::backdrop { background: #000a; backdrop-filter: blur(4px); }
+.chat-search-panel { display: flex; flex-direction: column; height: min(440px, 70dvh); }
+.chat-search-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px;
+  border-bottom: 1px solid #2b302e;
+  color: #a9b3af;
+}
+.chat-search-field > svg { flex: none; }
+.chat-search-field:focus-within > svg { color: #6ee7b7; }
+.chat-search-field input {
+  min-width: 0;
+  flex: 1;
+  padding: 4px;
+  font-size: 16px;
+  color: white;
+  background: none;
+  outline: none;
+}
+.chat-search-field button { min-height: 36px; padding: 0 8px; border-radius: 8px; font-size: 13px; }
+.chat-search-results { overflow-y: auto; overscroll-behavior: contain; padding: 12px; }
+.chat-search-results h2 { margin: 4px 12px 8px; color: #a9b3af; font-size: 12px; font-weight: 500; }
+.chat-search-results p { margin: 32px 0; text-align: center; font-size: 14px; color: #a9b3af; }
+.chat-search-hit {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  text-align: left;
+  font-size: 14px;
+}
+.chat-search-hit svg { flex: none; color: #a5afac; }
+.chat-search-hit span, .chat-search-hit small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.chat-search-hit span { flex: 1; }
+.chat-search-hit small { max-width: 34%; color: #a5afac; }
+.chat-search button:is(:hover,:focus-visible) { background: #232926; color: #fff; }
+.chat-search button:focus-visible { outline: 2px solid #6ee7b7; outline-offset: -2px; }
+@media (max-width: 640px) {
+  .chat-search { margin-top: 8dvh; }
+  .chat-search-panel { height: min(400px, 55dvh); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .chat-search[open] { animation: show-chat-search 160ms ease-out; }
+  .chat-search button { transition: background-color 150ms ease; }
+}
+@keyframes show-chat-search {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}

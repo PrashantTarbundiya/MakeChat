@@ -23,7 +23,7 @@ router.get('/history', authenticate, async (req, res) => {
   try {
     const page = historyPage(req.userId, req.query);
     if (!page) return res.status(400).json({ error: 'Invalid history query' });
-    const query = Chat.find(page.filter).sort(historyOrder).select('title createdAt updatedAt').lean();
+    const query = Chat.find(page.filter).sort(historyOrder).select('title createdAt updatedAt projectId pinned').lean();
     // Older clients expect the complete array when no pagination parameters are sent.
     if (!Object.keys(req.query).length) return res.json(await query);
     const rows = await query.limit(page.size + 1);
@@ -86,6 +86,36 @@ router.post('/save', authenticate, initialPreferences, async (req, res) => {
     res.json(chat);
   } catch (error) {
     res.status(500).json({ error: error.message });
+  }
+});
+
+// Update organization independently of streamed message saves. Do not bump recency.
+router.put('/:chatId/organization', authenticate, async (req, res) => {
+  try {
+    const { chatId } = req.params;
+    const { pinned, projectId } = req.body || {};
+    const validId = value => typeof value === 'string' && /^[a-f0-9]{24}$/.test(value);
+    if (!validId(chatId) || (pinned === undefined) === (projectId === undefined)) {
+      return res.status(400).json({ error: 'Choose one chat action.' });
+    }
+    let update;
+    if (pinned !== undefined) {
+      if (typeof pinned !== 'boolean') return res.sendStatus(400);
+      update = pinned ? { $set: { pinned: true } } : { $unset: { pinned: 1 } };
+    } else {
+      if (projectId !== null) {
+        if (!validId(projectId)) return res.sendStatus(400);
+        if (!await projectFor(projectId, req.userId)) return res.sendStatus(404);
+      }
+      update = { $set: { projectId } };
+    }
+    const chat = await Chat.findOneAndUpdate(
+      { _id: chatId, userId: req.userId }, update, { new: true },
+    ).select('projectId pinned').lean();
+    if (!chat) return res.sendStatus(404);
+    res.json({ _id: chat._id, pinned: !!chat.pinned, projectId: chat.projectId ?? null });
+  } catch {
+    res.status(500).json({ error: 'Could not update this chat.' });
   }
 });
 

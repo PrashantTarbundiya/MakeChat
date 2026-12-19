@@ -1,0 +1,167 @@
+/* Keep notices below the header so Save, End and Share remain clickable. */
+#root:has(.chat-shell) { --notice-top: 60px; }
+.chat-shell {
+  --sidebar-offset: 0px;
+  --side-ease: 180ms cubic-bezier(.2,.7,.2,1);
+  --drawer-slide: 240ms cubic-bezier(.22,.75,.24,1);
+}
+.chat-column { margin-left: var(--sidebar-offset); }
+.chat-composer { left: var(--sidebar-offset); }
+#chat-sidebar {
+  position: fixed;
+  z-index: 40;
+  inset: 50px auto 0 0;
+  display: flex;
+  flex-direction: column;
+  width: min(88vw, 336px);
+  border-right: 1px solid #232626;
+  color: #d2d6d5;
+  background: #0b0d0d;
+  font-size: 14px;
+  line-height: 20px;
+  transform: translateX(-100%);
+  transition: transform var(--drawer-slide);
+}
+.sidebar-open #chat-sidebar { transform: none; }
+.side-backdrop { opacity: 0; pointer-events: none; transition: opacity var(--drawer-slide); }
+.sidebar-open .side-backdrop { opacity: 1; pointer-events: auto; }
+.sidebar-resize { display: none; }
+@media (min-width: 1024px) {
+  .chat-shell.sidebar-open { --sidebar-offset: var(--sidebar-width); }
+  #chat-sidebar { width: var(--sidebar-width); }
+  .sidebar-resize {
+    display: block;
+    position: absolute;
+    inset: 0 -5px 0 auto;
+    width: 10px;
+    cursor: col-resize;
+    touch-action: none;
+  }
+  .sidebar-resize::after {
+    content: '';
+    position: absolute;
+    inset: 0 4px;
+    transition: background-color var(--side-ease);
+  }
+  .sidebar-resize:is(:hover,:focus-visible)::after, .resizing .sidebar-resize::after { background: #34d399; }
+  .resizing { user-select: none; cursor: col-resize; }
+}
+#chat-sidebar svg { width: 17px; height: 17px; flex-shrink: 0; stroke-width: 1.75; }
+#chat-sidebar button, #chat-sidebar a, .side-row, .sidebar-dialog button {
+  transition: background-color var(--side-ease), color var(--side-ease);
+}
+#chat-sidebar :is(button,a):focus-visible, .sidebar-dialog button:focus-visible {
+  outline: 2px solid #6ee7b7;
+  outline-offset: -2px;
+}
+.side-tools { padding: 12px 12px 8px; display: grid; gap: 4px; }
+.side-row, .side-account, .side-menu button, .side-target {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  border-radius: 10px;
+  text-align: left;
+}
+.side-row, .side-account, .side-menu button { width: 100%; min-height: 40px; padding: 0 12px; }
+.side-row:is(:hover,:focus-within), .side-account:hover, .side-menu button:hover {
+  background-color: #1b1e1e;
+  color: white;
+}
+.side-row.side-new { background: #12352c; color: #87f3cd; font-weight: 500; }
+.side-row.side-new:hover { background: #194638; }
+.side-row[data-current=true] { background: #1c2925; color: #8aeecc; }
+.side-shortcuts { display: flex; gap: 4px; }
+.side-shortcuts > * { flex: 1; }
+.side-scroll {
+  flex: 1;
+  min-height: 0;
+  padding: 0 12px 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #303433 transparent;
+}
+.side-scroll section { margin-top: 8px; }
+.side-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 32px;
+  padding: 0 4px 0 12px;
+  color: #9ba5a1;
+  font-weight: 500;
+  font-size: 12px;
+}
+.side-heading button { display: flex; align-items: center; gap: 4px; height: 100%; }
+.side-heading button:hover { color: white; }
+#chat-sidebar .side-heading svg { width: 15px; height: 15px; }
+.side-scroll .side-row { gap: 4px; padding: 0 4px 0 0; }
+.side-target { padding: 0 0 0 12px; flex: 1; min-height: 40px; }
+.side-target svg { opacity: .72; }
+.side-target span, .side-account span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.side-target i { background: #34d399; border-radius: 50%; width: 6px; height: 6px; }
+.side-icon { padding: 0; width: 32px; height: 32px; display: grid; place-content: center; color: #a7aeac; border-radius: 8px; }
+.side-icon:hover { background: #ffffff10; color: white; }
+@media (max-width: 1023px), (any-pointer: coarse) {
+  #chat-sidebar .side-more { width: 40px; height: 40px; opacity: 1; }
+}
+@media (min-width: 1024px) and (hover:hover) and (pointer:fine) and (not (any-pointer:coarse)) {
+  .side-row:not(:hover,:focus-within,[data-current=true]) .side-more { opacity: 0; }
+}
+.side-link, .side-note { display: block; padding: 8px 12px; font-size: 13px; color: #a5afac; }
+.side-link:hover { color: #6ee7b7; }
+#chat-sidebar footer { padding: 8px 12px max(8px, env(safe-area-inset-bottom)); border-top: 1px solid #232626; }
+.side-account { padding: 8px; font-weight: 500; }
+.side-account svg { color: #a5afac; }
+.side-account img, .side-account b {
+  width: 32px; height: 32px; border-radius: 50%; object-fit: cover;
+  display: grid; place-items: center; background: #203c32; color: #8aeecc; font-weight: 500;
+}
+.side-menu, .sidebar-dialog {
+  background: #171a1a;
+  border: 1px solid #313635;
+  color: #eef1f0;
+  box-shadow: 0 12px 36px #0007;
+  font-size: 14px;
+}
+.side-menu {
+  position: fixed;
+  inset: auto;
+  width: 200px;
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+  margin: 0;
+  border-radius: 14px;
+  padding: 6px;
+}
+.side-menu button:hover { background: #262b29; }
+.side-menu .side-danger { color: #fda4af; }
+.sidebar-dialog { margin: auto; width: min(400px, calc(100vw - 32px)); padding: 24px; border-radius: 20px; }
+.sidebar-dialog::backdrop { background: #000a; }
+.sidebar-dialog h2 { font-size: 18px; font-weight: 600; margin-bottom: 12px; }
+.sidebar-dialog p, .sidebar-dialog label { color: #b2bbb7; overflow-wrap: anywhere; }
+.sidebar-dialog input, .sidebar-dialog select {
+  width: 100%; padding: 10px 12px; background: #0b0d0d;
+  border: 1px solid #3a403e; border-radius: 10px; color: white; outline-color: #34d399;
+}
+.sidebar-dialog select { margin: 8px 0 12px; }
+.dialog-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 24px; }
+.dialog-actions button { padding: 8px 16px; background: #292d2b; font-weight: 500; border-radius: 10px; }
+.dialog-actions .danger { color: #fecdd3; background: #612331; }
+.dialog-actions .confirm { color: #062d20; background: #6ee7b7; }
+.dialog-actions button:disabled { opacity: .5; }
+.dialog-actions button:hover { filter: brightness(1.15); }
+@media (max-height: 520px) {
+  #chat-sidebar { overflow-y: auto; }
+  .side-scroll { overflow: visible; flex: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-shell { --side-ease: 0ms; --drawer-slide: 0ms; }
+}

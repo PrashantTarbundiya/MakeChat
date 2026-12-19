@@ -4,7 +4,8 @@ import { livePresentation, replyActivity } from './utils/generationProgress';
 import { answerText } from './utils/replyFiles.js';
 import { saveChat } from './utils/chatRequests';
 import { artifactFrom,branchMessages,workspace } from './utils/workspace';
-import { PanelsTopLeft, Ghost } from 'lucide-react';
+import { readWidth } from './utils/sidebar';
+import { PanelsTopLeft } from 'lucide-react';
 import { ContextMeter } from './components/ContextMeter';
 import React from "react";
 import { useExtensions } from './useExtensions';
@@ -99,8 +100,8 @@ function App({ user, isShared = false }) {
     window.addEventListener('makechat-task',watch);
     return ()=>{clearTimeout(timer);controller.abort();window.removeEventListener('makechat-task',watch)};
   },[ext.signedIn,isShared]);
-  const { temporary,projectId,messages, run, opening, send, selectVersion, revision, active, discard, stop, decide } = useConversation(user, isShared, ext.requestPrefs, options);
-  const isLoading = !!run || opening;
+  const { temporary,saveTemporary,savingTemporary,movedChat,projectId,messages, run, opening, send, selectVersion, revision, active, discard, stop, decide } = useConversation(user, isShared, ext.requestPrefs, options);
+  const isLoading = !!run || opening || savingTemporary;
   const connectivity = React.useSyncExternalStore(connection.subscribe, connection.snapshot);
   const reconnecting = connectivity === 'offline' || connectivity === 'database';
   const [recovery,setRecovery] = useState(0);
@@ -116,7 +117,50 @@ function App({ user, isShared = false }) {
   const [editingIndex, setEditingIndex] = useState(null);
   const [editText, setEditText] = useState('');
   const [copiedIndex, setCopiedIndex] = useState(null);
+  const shell = useRef(null);
+  const [initialWidth] = useState(readWidth);
   const [sidebarOpen, setSidebarOpen] = useState(window.innerWidth >= 1024);
+  // Layout settles once. Move the two centered surfaces with the drawer without
+  // reflowing messages on each animation frame or delaying manual resizing.
+  React.useLayoutEffect(() => {
+    if (!matchMedia('(min-width: 1024px) and (prefers-reduced-motion: no-preference)').matches) return;
+    const drawer = shell.current.querySelector('#chat-sidebar');
+    const bounds = drawer.getBoundingClientRect();
+    const slide = drawer.getAnimations().find(animation => animation.transitionProperty === 'transform');
+    if (!slide) return;
+    const offset = (bounds.right - (sidebarOpen ? bounds.width : 0)) / 2;
+    const timing = {
+      duration: slide.effect.getTiming().duration,
+      easing: getComputedStyle(drawer).transitionTimingFunction,
+    };
+    const animations = Array.from(shell.current.querySelectorAll('[data-sidebar-shift]'), element =>
+      element.animate([{ transform: `translateX(${offset}px)` }, { transform: 'none' }], timing));
+    return () => animations.forEach(animation => animation.cancel());
+  }, [sidebarOpen]);
+
+  const [leaveAction, setLeaveAction] = useState(null);
+  const [projectRevision, setProjectRevision] = useState(0);
+  const closeWorkspace = () => {
+    setPanel(null);
+    setProjectRevision(value => value + 1);
+  };
+  function leaveChat(action) {
+    if (savingTemporary) return;
+    if (temporary && (messages.length || run)) setLeaveAction(() => action);
+    else action();
+  }
+  useEffect(() => {
+    const desktop = matchMedia('(min-width: 1024px)');
+    const changed = () => setSidebarOpen(desktop.matches);
+    desktop.addEventListener('change', changed);
+    return () => desktop.removeEventListener('change', changed);
+  }, []);
+  useEffect(() => {
+    if (!temporary || (!messages.length && !run)) return;
+    const warn = e => { e.preventDefault(); e.returnValue = true; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [temporary, messages.length, run]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const lastUserMessageRef = useRef(null);
   const messageRefs = useRef({});
@@ -208,15 +252,15 @@ function App({ user, isShared = false }) {
     }
   };
 
-  const handleShareCurrentChat = async () => {
-    if (!currentChatId || user?.id === 'guest') {
+  const handleShareCurrentChat = async (id = currentChatId) => {
+    if (!id || user?.id === 'guest') {
       toast.error('You need an account to share chats');
       return;
     }
 
     try {
       const token = localStorage.getItem('token');
-      const response = await fetch(`${import.meta.env.VITE_API_URL}/api/chat/${currentChatId}/share`, {
+      const response = await fetch(`${import.meta.env.VITE_API_URL}/api/chat/${id}/share`, {
         method: 'POST',
         headers: {
           'Authorization': `Bearer ${token}`
@@ -229,38 +273,73 @@ function App({ user, isShared = false }) {
         if (navigator.share) {
           await navigator.share({ url: shareUrl, title: 'Check out this MakeChat conversation' });
         } else {
-          navigator.clipboard.writeText(shareUrl);
+          await navigator.clipboard.writeText(shareUrl);
           toast.success('Share link copied to clipboard!');
         }
       } else {
         toast.error('Failed to share chat');
       }
     } catch (error) {
-      console.error('Share failed:', error);
+      if (error.name === 'AbortError') return;
       toast.error('Share failed');
     }
   };
 
   return (
-    <div className="flex w-full h-screen bg-black overflow-hidden relative">
+    <div ref={shell} className={`chat-shell flex w-full h-screen bg-black overflow-hidden relative ${sidebarOpen ? 'sidebar-open' : ''}`}
+      style={{ '--sidebar-width': initialWidth + 'px' }}>
       <Spotlight />
 
       <Header 
         sidebarOpen={sidebarOpen} 
         setSidebarOpen={setSidebarOpen} 
         currentChatId={currentChatId}
-        onShare={handleShareCurrentChat}
+        onHome={event => {
+          if (!temporary) return;
+          event.preventDefault();
+          leaveChat(() => navigate('/'));
+        }}
+        onShare={() => handleShareCurrentChat()}
+        temporary={temporary}
+        onToggleTemporary={ext.signedIn ? () => {
+          if (!matchMedia('(min-width: 1024px)').matches) setSidebarOpen(false);
+          if (temporary) leaveChat(handleNewChat);
+          else {
+            setEditingIndex(null);
+            navigate('/chat?temporary=1', { replace: true });
+          }
+        } : null}
       >
-        {ext.signedIn && !isShared && <>
-          {temporary ? <button className="text-sm flex items-center gap-1 text-emerald-300 p-2" title="End temporary chat" onClick={handleNewChat}><Ghost size={16}/>Temporary<span className="hidden sm:inline"> · End</span></button> :
-          <button aria-label="Workspace" className="text-sm flex items-center gap-2 text-zinc-300 hover:text-emerald-300 hover:bg-white/10 rounded-lg transition-colors duration-200 p-2" onClick={()=>setPanel({tab:'Projects'})}><PanelsTopLeft size={17}/><span className="hidden sm:inline">{projectId?'Project':'Workspace'}</span></button>}
-        </>}
+        {ext.signedIn && !isShared && !temporary && (
+          <button aria-label="Workspace" className="text-sm flex items-center gap-2 text-zinc-300 hover:text-emerald-300 hover:bg-white/10 rounded-lg transition-colors duration-200 p-2" onClick={()=>setPanel({tab:'Projects'})}>
+            <PanelsTopLeft size={17}/><span className="hidden sm:inline">{projectId ? 'Project' : 'Workspace'}</span>
+          </button>
+        )}
+        {temporary && messages.length > 0 && (
+          <button disabled={isLoading} onClick={saveTemporary}
+            className="rounded-lg bg-emerald-400 px-3 py-1.5 text-sm font-medium text-black disabled:opacity-50"
+            aria-label="Save temporary chat" title="Save this conversation to chat history">
+            {savingTemporary ? 'Saving…' : 'Save'}
+          </button>
+        )}
         {!isShared && <ContextMeter privateMode={temporary||!!projectId} run={run} messages={messages} options={options} change={setOptions} />}
       </Header>
       <Sidebar
         user={user}
-        onNewChat={handleNewChat}
-        onSelectChat={handleSelectChat}
+        projectId={projectId}
+        projectRevision={projectRevision}
+        onProject={(id, create) => setPanel({tab:'Projects', scope:id, create})}
+        onStart={path => leaveChat(() => {
+          setEditingIndex(null);
+          navigate(path, { replace: true });
+        })}
+        onMove={movedChat}
+        onShare={handleShareCurrentChat}
+        onNewChat={() => leaveChat(handleNewChat)}
+        onSelectChat={id => {
+          if (id.startsWith('mode-')) handleSelectChat(id);
+          else leaveChat(() => handleSelectChat(id));
+        }}
         currentChatId={currentChatId}
         backgroundGenerations={active}
         onDeleted={discard}
@@ -270,11 +349,11 @@ function App({ user, isShared = false }) {
         onExtensions={!temporary && ext.signedIn ? ext.open : null}
         onOpenSettings={() => setSettingsOpen(true)}
       />
-      <div className={`flex flex-col flex-1 min-w-0 transition-all duration-300 ${sidebarOpen ? 'lg:ml-64' : 'ml-0'} h-screen`}>
+      <div className="chat-column flex flex-col flex-1 min-w-0 h-screen">
         <div className="flex-1 overflow-y-auto p-2 sm:p-4 pt-[70px] md:pt-[80px] pb-[120px] md:pb-[140px] scrollbar-thin scrollbar-thumb-black scrollbar-track-black">
-          <div className="mx-auto space-y-4 w-full transition-all duration-300 max-w-[800px]">
+          <div data-sidebar-shift="" className="mx-auto space-y-4 w-full max-w-[800px]">
             {messages.length === 0 && !isLoading && (
-              <div className="flex flex-col items-center justify-center min-h-[50vh] px-4 relative z-10 w-full">
+              <div className="flex flex-col items-center justify-center min-h-[50vh] sm:px-4 relative z-10 w-full">
                 {/* Background ambient glow - scaled down */}
                 <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[400px] h-[400px] bg-emerald-500/10 rounded-full blur-[100px] pointer-events-none opacity-40" />
                 <div className="absolute top-1/3 left-1/3 -translate-x-1/2 -translate-y-1/2 w-[300px] h-[300px] bg-indigo-500/10 rounded-full blur-[80px] pointer-events-none opacity-40" />
@@ -294,39 +373,33 @@ function App({ user, isShared = false }) {
                     <Sparkles className="w-5 h-5 text-emerald-400" />
                   </Motion.div>
                   <h1 className="text-3xl md:text-4xl lg:text-5xl font-extrabold text-transparent bg-clip-text bg-gradient-to-br from-white via-white to-white/40 tracking-tight mb-2 drop-shadow-sm pb-1">
-                    {user?.name ? `Welcome back, ${user.name}` : 'Welcome to MakeChat'}
+                    {temporary ? 'Temporary chat' : user?.name ? `Welcome back, ${user.name}` : 'Welcome to MakeChat'}
                   </h1>
                   <p className="text-gray-400 text-base md:text-lg max-w-xl mx-auto font-medium">
-                    {temporary?'Messages stay in this tab. No history, memory or tools.':projectId?'New chat in your project':'How can I help you today?'}
+                    {temporary?'History is off unless you save. Memory and connected apps are off.':projectId?'New chat in your project':'How can I help you today?'}
                   </p>
                 </Motion.div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 w-full max-w-[650px] relative">
+                <div role="group" aria-label="Chat starters" className="relative grid w-full grid-cols-4 gap-1 min-[380px]:gap-2 sm:gap-3">
                   {[
-                    { icon: <Code2 className="w-5 h-5 text-emerald-400 group-hover:text-white transition-colors" />, bg: "from-emerald-500/20 to-transparent", title: 'Write code', desc: 'Create a Python script for data analysis' },
-                    { icon: <Palette className="w-5 h-5 text-purple-400 group-hover:text-white transition-colors" />, bg: "from-purple-500/20 to-transparent", title: 'Design UI', desc: 'Generate a modern landing page design' },
-                    { icon: <Lightbulb className="w-5 h-5 text-amber-400 group-hover:text-white transition-colors" />, bg: "from-amber-500/20 to-transparent", title: 'Brainstorm', desc: 'Ideas for a new marketing campaign' },
-                    { icon: <FileText className="w-5 h-5 text-blue-400 group-hover:text-white transition-colors" />, bg: "from-blue-500/20 to-transparent", title: 'Summarize', desc: 'Condense a long article or document' }
-                  ].map((item, i) => (
-                    <Motion.button
-                      key={i}
-                      initial={{ opacity: 0, y: 15 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={{ delay: 0.2 + i * 0.1, duration: 0.4, ease: "easeOut" }}
-                      onClick={() => handleSendMessage(item.desc, [], selectedModel)}
-                      className="group relative flex flex-col items-start gap-3 p-4 bg-[#16171A]/80 hover:bg-[#1A1C20] border border-white/[0.05] hover:border-white/[0.15] rounded-2xl transition-all duration-300 text-left overflow-hidden shadow-md hover:shadow-xl hover:-translate-y-0.5"
+                    { Icon: Code2, color: 'text-emerald-400', title: 'Write code', prompt: 'Create a Python script for data analysis' },
+                    { Icon: Palette, color: 'text-purple-400', title: 'Design UI', prompt: 'Generate a modern landing page design' },
+                    { Icon: Lightbulb, color: 'text-amber-400', title: 'Brainstorm', prompt: 'Ideas for a new marketing campaign' },
+                    { Icon: FileText, color: 'text-blue-400', title: 'Summarize', prompt: 'Condense a long article or document' },
+                  ].map(item => (
+                    <button
+                      key={item.title}
+                      type="button"
+                      title={item.prompt}
+                      onClick={() => handleSendMessage(item.prompt, [], selectedModel)}
+                      className="flex min-w-0 flex-col items-center gap-2 rounded-xl border border-white/[0.07] bg-[#141518] px-0 py-3 text-center hover:border-white/20 hover:bg-[#1b1d20] focus-visible:outline-2 focus-visible:outline-emerald-300 motion-safe:transition-colors motion-safe:duration-200 sm:items-start sm:gap-3 sm:rounded-2xl sm:p-3 sm:text-left xl:p-4"
                     >
-                      {/* Hover Gradient Background */}
-                      <div className={`absolute inset-0 bg-gradient-to-br ${item.bg} opacity-0 group-hover:opacity-10 transition-opacity duration-500 pointer-events-none`} />
-
-                      <div className="p-2.5 bg-white/[0.03] border border-white/[0.05] group-hover:bg-white/[0.08] group-hover:border-white/[0.1] rounded-lg transition-all duration-300">
-                        {item.icon}
-                      </div>
-                      <div>
-                        <div className="text-white font-medium text-sm mb-0.5 tracking-wide">{item.title}</div>
-                        <div className="text-gray-400 text-xs font-medium leading-relaxed">{item.desc}</div>
-                      </div>
-                    </Motion.button>
+                      <span className={`${item.color} grid size-8 place-items-center rounded-lg bg-white/5`}>
+                        <item.Icon size={18} strokeWidth={1.75} aria-hidden="true" />
+                      </span>
+                      <span className="whitespace-nowrap text-[11px] font-medium text-white min-[380px]:text-xs sm:text-sm">{item.title}</span>
+                      <span className="sr-only text-xs leading-relaxed text-zinc-400 sm:not-sr-only sm:-mt-2">{item.prompt}</span>
+                    </button>
                   ))}
                 </div>
               </div>
@@ -434,8 +507,8 @@ function App({ user, isShared = false }) {
             {run && <LiveReply run={run} connectivity={connectivity} />}
           </div>
         </div>
-        <div className={`fixed bottom-0 left-0 right-0 p-2 sm:p-3 bg-gradient-to-t from-black via-black/95 to-transparent backdrop-blur-sm ${sidebarOpen ? 'lg:left-64' : 'left-0'} z-10 pb-safe`}>
-          <div className="w-full mx-auto max-w-[800px]">
+        <div className="chat-composer fixed bottom-0 right-0 p-2 sm:p-3 bg-gradient-to-t from-black via-black/95 to-transparent backdrop-blur-sm z-10 pb-safe">
+          <div data-sidebar-shift="" className="w-full mx-auto max-w-[800px]">
             {(reconnecting || connectivity === 'failed') && (
               <div role="status" className="text-center text-zinc-300 text-sm py-2 bg-black">
                 {connectivity === 'database' ? 'Connecting to chat storage…'
@@ -456,7 +529,22 @@ function App({ user, isShared = false }) {
           </div>
         </div>
       </div>
-      {panel && <React.Suspense fallback={<div role="status" className="fixed top-12 right-4 text-zinc-300">Opening workspace…</div>}><Workspace onChatDeleted={id=>{discard(id);setRecovery(n=>n+1)}} onProjectDeleted={id=>{if(projectId===id)navigate('/chat',{replace:true})}} initial={panel} projectId={projectId} messages={messages} close={()=>setPanel(null)} navigate={path=>{setPanel(null);navigate(path)}}/></React.Suspense>}
+      {panel && <React.Suspense fallback={<div role="status" className="fixed top-12 right-4 text-zinc-300">Opening workspace…</div>}><Workspace onChatDeleted={id=>{discard(id);setRecovery(n=>n+1)}} onProjectDeleted={id => {
+        setRecovery(n => n + 1);
+        if (projectId === id) {
+          if (chatId) movedChat(chatId, null);
+          else navigate('/chat', { replace: true });
+        }
+      }} initial={panel} projectId={panel.scope ?? projectId} messages={temporary ? [] : messages} close={closeWorkspace} navigate={path=>{closeWorkspace();leaveChat(() => navigate(path))}}/></React.Suspense>}
+      {leaveAction && <dialog ref={node => { if (node && !node.open) node.showModal(); }}
+        onCancel={() => setLeaveAction(null)} className="sidebar-dialog" aria-labelledby="discard-title">
+        <h2 id="discard-title">Discard temporary chat?</h2>
+        <p>Leaving will discard these messages. To keep them, stay here and choose Save.</p>
+        <div className="dialog-actions">
+          <button autoFocus onClick={() => setLeaveAction(null)}>Stay</button>
+          <button className="danger" onClick={() => { setLeaveAction(null); leaveAction(); }}>Discard</button>
+        </div>
+      </dialog>}
       <QueryOutline messages={messages} onScrollTo={handleScrollToMessage} />
       {ext.visible && <React.Suspense fallback={<p role="status" className="fixed top-20 left-1/2">Opening Extensions…</p>}>
         <ExtensionsModal ext={ext} chatId={chatId} />
