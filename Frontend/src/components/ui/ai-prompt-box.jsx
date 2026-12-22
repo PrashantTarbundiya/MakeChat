@@ -497,6 +497,7 @@ export const PromptInputBox = React.forwardRef((props, ref) => {
 
   const models = [
     { id: 'nemotron-super', name: 'Nemotron 550B Ultra' },
+    { id: 'nemotron-lightning', name: 'Nemotron Lightning' },
     { id: 'gpt-oss', name: 'GPT OSS' },
     { id: 'groq', name: 'Groq · Llama 3.3' },
     { id: 'gemini-pro', name: 'Gemini Pro' },
@@ -798,6 +799,9 @@ export const PromptInputBox = React.forwardRef((props, ref) => {
             <div className="flex items-center flex-wrap gap-0">
               <button
                 type="button"
+                aria-label="Web search"
+                title="Web search"
+                aria-pressed={showSearch}
                 onClick={() => handleToggleChange("search")}
                 className={cn(
                   "rounded-full transition-all flex items-center gap-1 px-1.5 sm:px-2 py-1 border h-8",

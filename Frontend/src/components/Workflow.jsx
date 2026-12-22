@@ -119,7 +119,8 @@ export function Flow({ asset, setAsset, save, assets, open, act, busy, setTab, c
                 aria-label="Step model"
                 onChange={(e) => edit(i, { model: e.target.value })}
               >
-                <option value="nemotron">Nemotron</option>
+                <option value="nemotron">Nemotron Ultra</option>
+                <option value="lightning">Nemotron Lightning</option>
                 <option value="deepseek">DeepSeek</option>
               </select>
             )}

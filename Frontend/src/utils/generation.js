@@ -7,7 +7,7 @@ export function promptFor(text, requestedMode) {
   let mode = requestedMode || tagged?.[1].toLowerCase();
   if (!mode && /^\[(?:3D|Diagram|Map|File):/i.test(text)) mode = 'normal';
   if (!mode) {
-    if (/latest|current|news|today|recent|what is happening|update on|search for|find information/i.test(text)) mode = 'search';
+    if (/\b(?:latest|current|news|today|recent|what is happening|update on|search for|find information|search (?:the )?(?:web|internet|online)|look up|weather|real[- ]time)\b/i.test(text)) mode = 'search';
     else if (/analyze|compare|explain deeply|think about|reasoning|why|how does|complex/i.test(text)) mode = 'think';
     else mode = 'normal';
   }

@@ -11,7 +11,7 @@ const groups = [
     id: 'chat',
     label: 'Chat',
     cards: [
-      [Brain, 'Multi-model chat', 'Switch between ten models or compare replies with LLM Council.'],
+      [Brain, 'Multi-model chat', 'Switch between models or compare replies with LLM Council.'],
       [Globe, 'Web research', 'Search live pages and check the sources behind a report.'],
       [Plug, 'Apps and MCP', 'Select an app with @, review actions or add an MCP server.'],
       [BookOpen, 'Reusable skills', 'Save instructions or import Markdown, then run a skill with /.'],

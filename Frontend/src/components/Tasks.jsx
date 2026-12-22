@@ -62,7 +62,7 @@ export function Tasks({ act, busy, setAsset, setTab }) {
         update(rows);
         setError('');
         const row = rows.find((j) => j._id === selected);
-        if (row?.status === 'completed') {
+        if (row?.status === 'completed' || row?.status === 'failed') {
           const data = await workspace('/jobs/' + selected, null, 'GET', c.signal);
           if (!c.signal.aborted) show(data);
         }
@@ -155,8 +155,9 @@ export function Tasks({ act, busy, setAsset, setTab }) {
               )}
               {detail?._id === row._id && (
                 <>
-                  <pre>{detail.output}</pre>
-                  {detail.sources.map((s, i) => (
+                  {detail.output && <pre>{detail.output}</pre>}
+                  {detail.status === 'failed' && detail.sources?.length > 0 && <p>Sources collected before the task stopped</p>}
+                  {detail.sources?.map((s, i) => (
                     <a
                       className="block text-emerald-300 underline"
                       href={s.url}
@@ -167,7 +168,7 @@ export function Tasks({ act, busy, setAsset, setTab }) {
                       [{i + 1}] {s.title} · {s.read ? 'Page' : 'Snippet'}
                     </a>
                   ))}
-                  <button
+                  {detail.output && <button
                     onClick={() => {
                       setAsset({
                         name: row.prompt.slice(0, 70),
@@ -182,7 +183,7 @@ export function Tasks({ act, busy, setAsset, setTab }) {
                     }}
                   >
                     Edit as artifact
-                  </button>
+                  </button>}
                 </>
               )}
             </>

@@ -19,6 +19,7 @@ const limits = {
   'gpt-oss': [131072, 117964],
   'qwen-32b': [40960, 16384],
   'nemotron-super': [1000000, 65536],
+  'nemotron-lightning': [1000000, 65536],
   'claude-opus': [200000, 64000],
   'gemini-pro': [1048576, 65536],
   'kimi-k3': [1048576],

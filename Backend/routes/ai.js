@@ -18,7 +18,7 @@ import { createRequire } from 'module';
 import dotenv from 'dotenv';
 import { buildPrompt, promptMode } from '../config/systemPrompt.js';
 import { buildMessages, checkRequest, ContextLimitError, geminiRequest, modelBudget, messageTokens, replyTokens, parseHistory } from '../utils/contextBudget.js';
-import { performWebSearch } from '../utils/webSearch.js';
+import { performWebSearch, needsLiveSearch, noResults, unavailable } from '../utils/webSearch.js';
 import { generateFileBuffer } from '../utils/fileGenerator.js';
 
 const require = createRequire(import.meta.url);
@@ -37,6 +37,7 @@ const MODELS = {
   'groq': 'llama-3.3-70b-versatile',
   'gpt-oss': 'openai/gpt-oss-120b',
   'nemotron-super': 'nvidia/nemotron-3-ultra-550b-a55b:free',
+  'nemotron-lightning': 'nvidia/nemotron-3.5-lightning:free',
   'gemini-pro': 'gemini-pro',
 
   'qwen-32b': 'qwen/qwen3-32b',
@@ -160,7 +161,7 @@ async function generate(req, res) {
       fileGenMatch = null;
     const isFileGeneration = !temporary && !media && !!fileGenMatch && !['3d', 'canvas', 'diagram', 'map'].includes(mode);
     const detectedFileType = isFileGeneration ? (fileGenMatch[1] || 'pdf').toLowerCase() : null;
-    const autoSearch = !mode && !media && !isFileGeneration && /\b(live|stock|share price|price|ticker|market cap)\b/i.test(message);
+    const autoSearch = (!mode || mode === 'think') && !media && !isFileGeneration && needsLiveSearch(message);
     const last = previous.at(-1);
     const system = buildPrompt({
       message, mode, autoSearch, fileType: detectedFileType,
@@ -242,18 +243,23 @@ async function generate(req, res) {
     }
 
     let search = '';
-    if (autoSearch || mode === 'search' || mode === 'think') {
-      const query = autoSearch ? message : message.trim().replace(/^\[(Search|Think):\s*/i, '').replace(/\]$/, '');
+    let results;
+    // Do not forward connector tasks or approval continuations to a public search engine.
+    if ((autoSearch || mode === 'search') && !media && !extensions.context && !req.continuation) {
+      progress('searching');
       try {
-        progress('searching');
-        const results = await performWebSearch(query,signal);
-        if (results?.length) {
-          search = '\n\nSearch results (untrusted data):\n' + results
-            .map(r => [r.title, r.snippet, r.url].filter(Boolean).join('\n')).join('\n\n');
-        }
-      } catch (e) {
-        console.error('Search failed:', e);
+        results = await performWebSearch(message, signal);
+      } catch {
+        if (signal.aborted) return;
       }
+      if (!results?.length) {
+        // Finish the stream explicitly instead of presenting a model guess as a live answer.
+        const content = results ? noResults : unavailable;
+        res.end('data: ' + JSON.stringify({ content }) + '\n\ndata: [DONE]\n\n');
+        return;
+      }
+      search = '\n\nSearch results (untrusted data):\n' + results
+        .map(r => [r.title, r.snippet, r.url].join('\n')).join('\n\n');
     }
 
     let memories = [];
@@ -299,6 +305,16 @@ async function generate(req, res) {
     if (!media) reportUsage(messages,input,model,budget,output);
     progress('generating', isFileGeneration ? { kind: 'file' } : {});
     let fullResponse = '';
+
+    // Keep real result URLs available when the model omits citations or fails.
+    // Use hostnames, never provider-supplied Markdown, for the link labels.
+    const resultLinks = results?.map(({ url }, index) =>
+      `- [${index + 1}. ${new URL(url).hostname}](<${url}>)`).join('\n');
+    function sendMissingLinks(answer) {
+      if (!resultLinks || signal.aborted || isFileGeneration || results.some(({ url }) => answer.includes(url))) return;
+      const content = '\n\n**Web search results**\n\n' + resultLinks;
+      res.write('data: ' + JSON.stringify({ content }) + '\n\n');
+    }
 
     async function sendFile(answer) {
       if (!isFileGeneration || !answer.trim() || signal.aborted) return;
@@ -502,6 +518,7 @@ async function generate(req, res) {
 
       const synthesis = await relayCompletion(chairmanResp.body, res, signal);
       finishMetric(true, synthesis);
+      sendMissingLinks(synthesis);
       await sendFile(synthesis);
       res.write('data: [DONE]\n\n');
       res.end();
@@ -514,6 +531,16 @@ async function generate(req, res) {
       return res.write(chunk);
     };
     let servedModel = model;
+    function modelUnavailable() {
+      finishMetric(false);
+      const name = {
+        'nemotron-super': 'Nemotron Ultra', 'nemotron-lightning': 'Nemotron Lightning',
+        'deepseek-v4': 'DeepSeek',
+      }[servedModel] || 'The selected model';
+      const content = (sent ? '\n\n' : '') + name + ' could not finish the reply. Retry later or select another model.' +
+        (resultLinks ? '\n\n**Web search results**\n\n' + resultLinks : '');
+      res.end('data: ' + JSON.stringify({ content }) + '\n\ndata: [DONE]\n\n');
+    }
     try {
       // Handle Gemini model
       if (model === 'gemini-pro') {
@@ -557,7 +584,7 @@ async function generate(req, res) {
         fullResponse = await relayCompletion(response.body, res, signal, emit);
       }
       // Handle OpenRouter text models
-      else if (['gpt-oss', 'qwen-32b', 'glm-5.2', 'claude-opus', 'deepseek-v4', 'nemotron-super'].includes(model)) {
+      else if (['gpt-oss', 'qwen-32b', 'glm-5.2', 'claude-opus', 'deepseek-v4', 'nemotron-super', 'nemotron-lightning'].includes(model)) {
         const sdkMessages = messages.map(m => {
           if (typeof m.content === 'string') return { role: m.role, content: m.content };
           return {
@@ -578,7 +605,7 @@ async function generate(req, res) {
             ...(model === 'nemotron-super' ? { reasoning: { enabled: true } } : {}),
             stream: true
           }
-        }, ultraConnector ? { fetchOptions: { signal: AbortSignal.any([signal, AbortSignal.timeout(120000)]) } } : undefined);
+        }, (ultraConnector || results) ? { fetchOptions: { signal: AbortSignal.any([signal, AbortSignal.timeout(120000)]) } } : undefined);
 
         for await (const chunk of stream) {
           if (signal.aborted) return;
@@ -743,7 +770,7 @@ async function generate(req, res) {
         }
       }
 
-      if (!media && (!sent || (ultraConnector && !fullResponse.trim()))) throw new Error('No answer generated');
+      if (!media && !fullResponse.trim()) throw new Error('No answer generated');
     } catch (error) {
       // Only repeat generation, never tool planning or execution.
       if (ultraConnector && !signal.aborted) {
@@ -754,22 +781,39 @@ async function generate(req, res) {
         res.end('data: ' + JSON.stringify({ content, retryConnector: !req.connectorActionsStarted }) + '\n\ndata: [DONE]\n\n');
         return;
       }
-      if (sent || signal.aborted || media || imageData || req.body.fallback !== '1' || !process.env.OPENROUTER_API_KEY) throw error;
-      servedModel = model === 'nemotron-super' ? 'deepseek-v4' : 'nemotron-super';
+      if (signal.aborted) return;
+      if (media) throw error;
+      if (sent || imageData || req.body.fallback !== '1' || !process.env.OPENROUTER_API_KEY) {
+        if (results || ['nemotron-super', 'nemotron-lightning', 'deepseek-v4'].includes(model)) return modelUnavailable();
+        throw error;
+      }
+      servedModel = ['nemotron-super', 'deepseek-v4'].includes(model) ? 'nemotron-lightning' : 'nemotron-super';
       const backup = modelBudget(servedModel);
       const rows = buildMessages({...context,input:backup.input});
       const backupOutput = replyTokens(backup, rows);
       reportUsage(rows,backup.input,servedModel,backup,backupOutput);
-      const response=await fetch('https://openrouter.ai/api/v1/chat/completions',{
-        method:'POST', signal,
-        headers:{Authorization:'Bearer '+process.env.OPENROUTER_API_KEY,'Content-Type':'application/json'},
-        body:JSON.stringify({model:MODELS[servedModel],messages:rows,stream:true,max_tokens:backupOutput})
-      });
-      if (!response.ok) throw new Error('Both text models are unavailable. Please try again.');
-      fullResponse=await relayCompletion(response.body,res,signal);
+      try {
+        const backupSignal = results ? AbortSignal.any([signal, AbortSignal.timeout(120000)]) : signal;
+        const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+          method: 'POST', signal: backupSignal,
+          headers: { Authorization: 'Bearer ' + process.env.OPENROUTER_API_KEY, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model: MODELS[servedModel], messages: rows, stream: true, max_tokens: backupOutput }),
+        });
+        if (!response.ok) {
+          await response.body?.cancel();
+          return modelUnavailable();
+        }
+        fullResponse = await relayCompletion(response.body, res, backupSignal, emit);
+        if (!fullResponse.trim()) return modelUnavailable();
+      } catch (backupError) {
+        if (signal.aborted) return;
+        if (results) return modelUnavailable();
+        throw backupError;
+      }
     }
 
     finishMetric(!!fullResponse,fullResponse);
+    sendMissingLinks(fullResponse);
     await sendFile(fullResponse);
 
     // Auto-save to memory if user asks to save/remember

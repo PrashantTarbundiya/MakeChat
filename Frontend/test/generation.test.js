@@ -121,3 +121,9 @@ test('model history bounds transport without changing saved content or including
   assert.equal(long[1].content, huge);
   assert.doesNotMatch(modelHistory([{ role: 'assistant', content: 'data:audio/mp3;base64,AAAA' }]), /AAAA/);
 });
+
+test('search intent matches whole words and leaves ordinary reasoning alone', () => {
+  assert.equal(promptFor('why is it concurrent?').mode, 'think');
+  assert.equal(promptFor('convert this newsletter to a table').mode, 'normal');
+  assert.equal(promptFor('Search the web for solar costs').mode, 'search');
+});

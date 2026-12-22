@@ -4,7 +4,7 @@ import { retrieve } from './recall.js';
 import { randomUUID } from 'node:crypto';
 import mongoose from 'mongoose';
 import { z } from 'zod';
-import { performWebSearch } from '../utils/webSearch.js';
+import { performWebSearch, unavailable, noResults } from '../utils/webSearch.js';
 import { transform } from './transform.js';
 import { estimateTokens, excerpt, checkRequest, modelBudget, replyTokens } from '../utils/contextBudget.js';
 const { Schema } = mongoose;
@@ -15,7 +15,7 @@ export const taskSchema = z.object({
       z.object({
         kind: z.enum(['search', 'write', 'review', 'code']),
         instruction: z.string().trim().max(4000).default(''),
-        model: z.enum(['nemotron', 'deepseek']).default('nemotron'),
+        model: z.enum(['nemotron', 'deepseek', 'lightning']).default('nemotron'),
       }),
     )
     .min(1)
@@ -43,10 +43,17 @@ schema.index({ owner: 1, createdAt: -1 });
 schema.index({ status: 1, until: 1, createdAt: 1 });
 export const Job = mongoose.model('WorkspaceJob', schema);
 const models = {
+  lightning: 'nvidia/nemotron-3.5-lightning:free',
   nemotron: 'nvidia/nemotron-3-ultra-550b-a55b:free',
   deepseek: 'deepseek/deepseek-v4-flash-0731:free',
 };
-const stepBudget = model => modelBudget(model === 'deepseek' ? 'deepseek-v4' : 'nemotron-super');
+const stepBudget = model => modelBudget({
+  deepseek: 'deepseek-v4', lightning: 'nemotron-lightning', nemotron: 'nemotron-super',
+}[model] || 'nemotron-super');
+
+function sourceLinks(sources) {
+  return sources.map(({ title, url, read }) => ({ title, url, read: !!read }));
+}
 
 async function generate(model, system, request, signal) {
   const messages = [
@@ -67,7 +74,12 @@ async function generate(model, system, request, signal) {
       max_tokens: replyTokens(stepBudget(model), messages),
     }),
   });
-  if (!response.ok) throw Error('Model unavailable');
+  if (!response.ok) {
+    await response.body?.cancel();
+    if (response.status === 429) throw Error('Model busy');
+    if (response.status === 404) throw Error('Model missing');
+    throw Error('Model unavailable');
+  }
   const result = (await response.json()).choices?.[0]?.message?.content;
   if (!result?.trim()) throw Error('Empty response');
   return result;
@@ -115,43 +127,52 @@ export async function runSteps(
           review: 'Review and revise',
           code: 'Run JavaScript',
         }[step.kind],
+      step,
     );
     if (step.kind === 'search') {
-      const query = (step.instruction || job.prompt).slice(0, 220);
-      const results = await Promise.allSettled(
-        [query, query + ' research evidence', query + ' limitations'].map((q) => services.search(q, signal)),
-      );
-      for (const batch of results)
-        for (const item of batch.value || []) {
-          if (sources.length >= 12 || sources.some((s) => s.url === item.url)) continue;
-          try {
-            const link = new URL(item.url);
-            if (!['http:', 'https:'].includes(link.protocol) || link.username || link.password) continue;
-          } catch {
-            continue;
-          }
-          sources.push({
-            url: item.url.slice(0, 1800),
-            title: String(item.title).slice(0, 180),
-            snippet: String(item.snippet).slice(0, 700),
-          });
+      const query = step.instruction?.trim() || job.prompt;
+      const started = Date.now();
+      const results = await services.search(query, signal, { limit: 10 });
+      signal.throwIfAborted();
+      let usable = 0;
+      for (const item of results || []) {
+        if (!item?.title || !item.snippet || !item.url || item.url.length > 1800) continue;
+        try {
+          const link = new URL(item.url);
+          if (!['http:', 'https:'].includes(link.protocol) || link.username || link.password) continue;
+        } catch {
+          continue;
         }
-      if (!sources.length) throw Error('No sources');
-      await log('Collected ' + sources.length + ' distinct sources');
+        usable++;
+        if (sources.some(s => s.url === item.url) || sources.length >= 12) continue;
+        sources.push({
+          url: item.url,
+          title: String(item.title).slice(0, 180),
+          snippet: String(item.snippet).slice(0, 700),
+          // Price records and news-feed headlines are already the evidence.
+          read: ['Yahoo Finance', 'Google News'].includes(item.source) ? false : undefined,
+        });
+      }
+      if (!usable) throw Error('No sources');
+      // Checkpoint links separately so a failed draft never erases a successful search.
+      await log(`Collected ${sources.length} distinct sources in ${((Date.now() - started) / 1000).toFixed(1)}s`,
+        step, sourceLinks(sources));
       if (services.read) {
         const pages = sources.filter((s) => s.read === undefined).slice(0, 5);
+        const readSignal = AbortSignal.any([signal, AbortSignal.timeout(4500)]);
         await Promise.allSettled(
           pages.map(async (s) => {
             s.read = false;
-            const evidence = await services.read(s.url, query, signal);
+            const evidence = await services.read(s.url, query, readSignal);
             if (evidence) {
               s.snippet = evidence;
               s.read = true;
             }
           }),
         );
+        signal.throwIfAborted();
         await log(
-          'Read ' + sources.filter((s) => s.read).length + ' pages. Other sources use search snippets.',
+          'Read ' + sources.filter((s) => s.read).length + ' pages. Other sources use search snippets.', step, sourceLinks(sources),
         );
       }
       output = sources.map((s, i) => '[' + (i + 1) + '] ' + s.title + ' — ' + s.snippet).join('\n');
@@ -184,7 +205,7 @@ export async function runSteps(
   }
   return {
     output,
-    sources: sources.map(({ title, url, read }) => ({ title, url, read: !!read })),
+    sources: sourceLinks(sources),
     tokens,
   };
 }
@@ -193,13 +214,27 @@ const running = new Map();
 export function abortJob(id) {
   running.get(String(id))?.abort();
 }
+export function taskFailure(error, step, timedOut) {
+  const label = { search: 'Web search', write: 'Draft', review: 'Review', code: 'JavaScript' }[step?.kind] || 'Task';
+  if (timedOut) return label + ' timed out. Try a shorter task or run fewer steps.';
+  if (error.message === 'No sources') return noResults;
+  if (step?.kind === 'search') return unavailable;
+  if (step?.kind === 'write' || step?.kind === 'review') {
+    const model = { deepseek: 'DeepSeek', lightning: 'Nemotron Lightning' }[step.model] || 'Nemotron Ultra';
+    if (error.message === 'Model busy') return label + ': ' + model + ' is rate-limited. Retry later.';
+    if (error.message === 'Model missing') return label + ': ' + model + ' is unavailable. Choose another model.';
+    return label + ': ' + model + ' did not return an answer. Retry or choose another model.';
+  }
+  return label + ' failed. Check the step and try again.';
+}
+
 export async function workOne() {
   const now = new Date();
   const lease = randomUUID();
   const job = await Job.findOneAndUpdate(
     { $or: [{ status: 'queued' }, { status: 'running', until: { $lt: now } }] },
     {
-      $set: { lease, until: new Date(Date.now() + 240000), status: 'running', activity: ['Started'] },
+      $set: { lease, until: new Date(Date.now() + 240000), status: 'running', activity: ['Started'], sources: [] },
       $inc: { attempts: 1 },
     },
     { new: true, sort: { createdAt: 1 } },
@@ -209,24 +244,24 @@ export async function workOne() {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 180000);
   running.set(String(job._id), controller);
+  let step;
   try {
     if (job.attempts > 2) throw Error('Interrupted');
     const result = await runSteps(
       job,
-      async (label) => {
-        const update = await Job.updateOne(key, { $push: { activity: label } });
+      async (label, current, sources) => {
+        if (current) step = current;
+        const update = await Job.updateOne(key, {
+          $push: { activity: label },
+          ...(sources ? { $set: { sources } } : {}),
+        });
         if (!update.matchedCount) throw Error('Cancelled');
       },
       controller.signal,
     );
     await Job.updateOne(key, { $set: { ...result, status: 'completed', finishedAt: new Date() } });
   } catch (e) {
-    const error =
-      e.message === 'No sources'
-        ? 'No usable web results. Try a more specific query.'
-        : controller.signal.aborted
-          ? 'Time limit reached.'
-          : 'Step failed. Check the model, search service or script.';
+    const error = taskFailure(e, step, controller.signal.aborted);
     await Job.updateOne(key, { $set: { status: 'failed', error, finishedAt: new Date() } });
   } finally {
     clearTimeout(timer);

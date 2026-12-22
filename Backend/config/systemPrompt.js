@@ -84,7 +84,7 @@ export function buildPrompt({ message, mode, fileType, autoSearch, previous = ''
       `The app converts your entire reply to a downloadable ${fileType.toUpperCase()} file. Return its complete contents only, using earlier material if requested. No introductory text, download links or outer code fences. Use Markdown for PDF/DOCX and raw content for code or data.`,
     );
   } else {
-    const format = autoSearch ? 'bento' : widget(message, previous);
+    const format = widget(message, previous);
     if (format === 'expert') return SPECIALIZED_3D_PROMPT;
     if (format === 'map')
       parts.push('If the user asks for a geographical location, use this widget. ' + formats.map);
