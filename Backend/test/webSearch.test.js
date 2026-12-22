@@ -3,6 +3,11 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import express from 'express';
 import axios from 'axios';
+import jwt from 'jsonwebtoken';
+import User from '../models/User.js';
+import Chat from '../models/Chat.js';
+import UsageStats from '../models/UsageStats.js';
+import UserMemory from '../models/UserMemory.js';
 import { needsLiveSearch, performWebSearch, searchQuery, unavailable } from '../utils/webSearch.js';
 import { runSteps, taskFailure, taskSchema } from '../services/jobs.js';
 
@@ -97,10 +102,14 @@ test('one query per workflow step, with usable links retained before draft failu
   assert.equal(taskFailure(Error('blocked'), job.steps[0]), unavailable);
 });
 
-test('chat routes skip routine reasoning, use live sources, and keep links when generation fails', async t => {
+function configureSearchFixture() {
   for (const key of ['NVIDIA_API_KEY','GROQ_API_KEY','GEMINI_API','OPENROUTER_API_KEY','BYTEZ_API','JWT_SECRET'])
     process.env[key] = 'test-only';
   delete process.env.BRAVE_SEARCH_API_KEY;
+}
+
+test('chat routes skip routine reasoning, use live sources, and keep links when generation fails', async t => {
+  configureSearchFixture();
   const { default: ai } = await import('../routes/ai.js');
   const app = express();
   app.use(express.json(), ai);
@@ -144,4 +153,56 @@ test('chat routes skip routine reasoning, use live sources, and keep links when 
   blocked = true;
   assert.match(await send('[Search: solar costs]'), /temporarily unavailable/);
   assert.equal(models.length, 5);
+});
+
+test('direct multipart search bypasses pinned apps and tries headlines last without a keyword', async t => {
+  configureSearchFixture();
+  const { default: ai } = await import('../routes/ai.js');
+  const userId = '1'.repeat(24), chatId = '2'.repeat(24);
+  const fake = value => ({ select: () => ({ lean: async () => value }) });
+  t.mock.method(User, 'findById', id => fake(id === userId ? { _id: id } : null));
+  const chats = t.mock.method(Chat, 'findOne', q => fake(q.userId === userId && q._id === chatId
+    ? { toolsEnabled: true, enabledConnectorIds: ['3'.repeat(24)] } : null));
+  t.mock.method(UserMemory, 'findOne', async () => null);
+  t.mock.method(UsageStats, 'trackUsage', async () => {});
+  const app = express();
+  app.use(ai);
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const http = globalThis.fetch;
+  const attempts = [], prompts = [];
+  t.mock.method(axios, 'get', async (url, { params }) => {
+    attempts.push([new URL(url).hostname, params.q]);
+    if (url.includes('duckduckgo')) throw Error('blocked');
+    return { status: 200, data: url.includes('bing.com') ? '<rss><channel/></rss>' : feed };
+  });
+  t.mock.method(globalThis, 'fetch', async (_, opts) => {
+    prompts.push(JSON.parse(opts.body).messages);
+    return new Response('data: {"choices":[{"delta":{"content":"done"}}]}\n\ndata: [DONE]\n\n');
+  });
+  async function send(message, options = {}) {
+    const body = new FormData();
+    const fields = { message, chatId, model: 'kimi-k3', history: '[]', webSearch: '1', ...options };
+    for (const [key, value] of Object.entries(fields)) body.append(key, value);
+    const response = await http('http://127.0.0.1:' + server.address().port + '/chat', {
+      method: 'POST', body, headers: { authorization: 'Bearer ' + jwt.sign({ userId }, process.env.JWT_SECRET) },
+    });
+    const text = await response.text();
+    assert.match(text, /data: \[DONE\]/);
+    return text;
+  }
+  const query = 'solar costs';
+  const reply = await send(query);
+  assert.match(reply, /searching[\s\S]*done[\s\S]*news.example.org/);
+  assert.equal(chats.mock.callCount(), 1, 'checks ownership without loading connector settings');
+  assert.deepEqual(attempts, [
+    ['html.duckduckgo.com', query], ['www.bing.com', query], ['news.google.com', query],
+  ]);
+  assert.match(JSON.stringify(prompts[0]), /Headline only/);
+  assert.match(await send('[Search: @Gmail my messages]'), /Turn off Web search/);
+  assert.match(await send('solar', { model: 'bytez-image' }), /text model/);
+  assert.match(await send('[Search: ]'), /query/);
+  assert.equal(attempts.length, 3);
+  assert.equal(prompts.length, 1);
 });

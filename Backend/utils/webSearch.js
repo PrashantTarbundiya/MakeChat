@@ -131,7 +131,7 @@ async function quotes(query, signal, get) {
 // A single deadline covers all attempts. An unavailable provider must not prevent
 // another provider from answering, or cause the caller to ignore cancellation.
 export async function performWebSearch(input, signal, {
-  get = request, key = process.env.BRAVE_SEARCH_API_KEY, limit = 5, timeout = 8500,
+  get = request, key = process.env.BRAVE_SEARCH_API_KEY, limit = 5, timeout = 8500, headlineFallback = false,
 } = {}) {
   signal?.throwIfAborted();
   const q = searchQuery(input);
@@ -141,8 +141,12 @@ export async function performWebSearch(input, signal, {
   if (/\b(?:stocks?|share price|ticker|market cap|bse|nse|etf)\b/i.test(q)) providers.push(quotes);
   if (key) providers.push(brave);
   providers.push(duckDuckGo);
-  if (/\b(?:news|headlines?|breaking|latest|recent)\b/i.test(q)) providers.push(news);
+  const newsQuery = /\b(?:news|headlines?|breaking|latest|recent)\b/i.test(q);
+  if (newsQuery) providers.push(news);
   providers.push(bing);
+  // A direct lookup may have no time keywords. Try dated headlines only
+  // after both general engines fail, within the same overall deadline.
+  if (headlineFallback && !newsQuery) providers.push(news);
   let failed = false;
   const end = Date.now() + timeout;
   for (const [index, provider] of providers.entries()) {

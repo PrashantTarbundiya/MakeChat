@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createGeneration, createReply, finishReply, modelHistory, promptFor, readEvents } from '../src/utils/generation.js';
+import { createGeneration, createReply, finishReply, modelHistory, promptFor, readEvents, webSearchIssue } from '../src/utils/generation.js';
 import { createSaveQueue } from '../src/utils/saveQueue.js';
 
 function bytes(text) {
@@ -126,4 +126,18 @@ test('search intent matches whole words and leaves ordinary reasoning alone', ()
   assert.equal(promptFor('why is it concurrent?').mode, 'think');
   assert.equal(promptFor('convert this newsletter to a table').mode, 'normal');
   assert.equal(promptFor('Search the web for solar costs').mode, 'search');
+});
+
+test('direct web search overrides inference, while ordinary sends retain their mode', () => {
+  const query = 'why do leaves change color';
+  assert.equal(promptFor(query).mode, 'think');
+  assert.deepEqual(promptFor(query, undefined, true), {
+    mode: 'search', content: query, message: '[Search: why do leaves change color]',
+  });
+  assert.equal(webSearchIssue('React useEffect documentation', 'nemotron-super'), undefined);
+  assert.equal(webSearchIssue('https://example.org/path', 'nemotron-super'), undefined);
+  assert.match(webSearchIssue('   ', 'nemotron-super'), /query/);
+  assert.match(webSearchIssue('a map', 'bytez-image'), /text model/);
+  assert.match(webSearchIssue('@Gmail my email', 'nemotron-super'), /apps/);
+  assert.match(webSearchIssue('/review mail', 'nemotron-super'), /skills/);
 });

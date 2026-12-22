@@ -432,11 +432,17 @@ const CustomDivider = () => (
 export const PromptInputBox = React.forwardRef((props, ref) => {
   const { onSend = () => { }, isLoading = false, placeholder = "Type your message here...", className, defaultModel = 'nemotron-super', onStop = () => { }, selectedModel: externalModel } = props;
   const [input, setInput] = React.useState("");
+  const [mode, setMode] = React.useState('normal');
+  const showSearch = mode === 'search';
+  const showThink = mode === 'think';
+  const showCanvas = mode === 'canvas';
   const ext = props.extensions;
   const [cursor,setCursor] = React.useState(0);
   const [dismissed,setDismissed] = React.useState(null);
   const choices = ext && dismissed !== input ? suggestions(input,ext.catalog) : [];
   const choose = item => {
+    // A connector selection can remove the @mention from the draft.
+    if (showSearch) setMode('normal');
     const source = item.source;
     if (source) {
       const key = ['remote','hosted','stdio'].includes(source.kind) ? 'mcp' : 'connectors';
@@ -460,10 +466,6 @@ export const PromptInputBox = React.forwardRef((props, ref) => {
   const [selectedImage, setSelectedImage] = React.useState(null);
   const [voicePhase, toggleRecording] = useVoiceRecording(setInput);
   const isRecording = voicePhase !== 'idle';
-  const [mode, setMode] = React.useState('normal');
-  const showSearch = mode === 'search';
-  const showThink = mode === 'think';
-  const showCanvas = mode === 'canvas';
   const [selectedModel, setSelectedModel] = React.useState(defaultModel);
   const [showModelDropdown, setShowModelDropdown] = React.useState(false);
   const uploadInputRef = React.useRef(null);
@@ -604,15 +606,14 @@ export const PromptInputBox = React.forwardRef((props, ref) => {
     if (isLoading || isRecording) return;
     if (input.trim() || files.length > 0) {
       let messagePrefix = "";
-      if (showSearch) messagePrefix = "[Search: ";
-      else if (showThink) messagePrefix = "[Think: ";
+      if (showThink) messagePrefix = "[Think: ";
       else if (showCanvas) messagePrefix = "[Canvas: ";
 
       const formattedInput = messagePrefix
         ? `${messagePrefix}${input}]`
         : input;
 
-      const sent = onSend(formattedInput, files, selectedModel);
+      const sent = onSend(formattedInput, files, selectedModel, { webSearch: showSearch });
       // Restore the original draft only if setup failed before a message was added.
       sent?.then?.((accepted) => {
         if (accepted === false) {
@@ -800,7 +801,7 @@ export const PromptInputBox = React.forwardRef((props, ref) => {
               <button
                 type="button"
                 aria-label="Web search"
-                title="Web search"
+                title={showSearch ? "Search the public web without apps or skills" : "Web search"}
                 aria-pressed={showSearch}
                 onClick={() => handleToggleChange("search")}
                 className={cn(
@@ -828,7 +829,8 @@ export const PromptInputBox = React.forwardRef((props, ref) => {
                       transition={{ duration: 0.2 }}
                       className="text-[10px] sm:text-xs overflow-hidden whitespace-nowrap text-[#1EAEDB] flex-shrink-0 hidden sm:inline"
                     >
-                      Search
+                      {ext && (ext.prefs.tools || ext.prefs.connectors.length || ext.prefs.mcp.length || ext.prefs.skills.length)
+                        ? 'Web only' : 'Search'}
                     </Motion.span>
                   )}
                 </AnimatePresence>

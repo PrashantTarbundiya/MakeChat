@@ -183,11 +183,11 @@ function App({ user, isShared = false }) {
     }
   };
 
-  const handleSendMessage = (message, files, model) => {
+  const handleSendMessage = (message, files, model, request) => {
     if (isLoading) return;
     setEditingIndex(null);
     setSelectedModel(model);
-    return send(message, files, model);
+    return send(message, files, model, request);
   };
 
   async function branch(i){
@@ -201,7 +201,7 @@ function App({ user, isShared = false }) {
     const previous = messages.at(-1);
     const question = messages.at(-2);
     if (previous?.role !== 'assistant' || question?.role !== 'user') return;
-    send(question.content, [], previous.model || selectedModel, { previous });
+    send(question.content, [], previous.model || selectedModel, { previous, webSearch: question.webSearch });
   };
 
   const handleEdit = (index) => {
@@ -212,7 +212,7 @@ function App({ user, isShared = false }) {
   const handleSaveEdit = (editIndex) => {
     if (!editText.trim() || isLoading) return;
     setEditingIndex(null);
-    send(editText, [], selectedModel, { editIndex });
+    send(editText, [], selectedModel, { editIndex, webSearch: messages[editIndex].webSearch });
   };
 
   const handleCopy = (text, index) => {

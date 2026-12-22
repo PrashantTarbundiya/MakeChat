@@ -1,10 +1,16 @@
 import { generationKind, interruptedText } from './generationProgress.js';
 const mediaModels = new Set(['bytez-image', 'bytez-video', 'bytez-audio', 'bytez-music', 'flux-tts']);
 
-export function promptFor(text, requestedMode) {
+export function webSearchIssue(text, model) {
+  if (mediaModels.has(model)) return 'Choose a text model to search the web.';
+  if (!text.trim()) return 'Type a web search query before sending.';
+  if (/(?:^|\s)[@/][\w-]+(?=\s|$)/.test(text)) return 'Turn off Web search to use apps or skills.';
+}
+
+export function promptFor(text, requestedMode, webSearch = false) {
   const tagged = text.match(/^\[(Search|Think|Canvas):\s*/);
   const content = tagged ? text.slice(tagged[0].length).replace(/\]$/, '') : text;
-  let mode = requestedMode || tagged?.[1].toLowerCase();
+  let mode = webSearch ? 'search' : requestedMode || tagged?.[1].toLowerCase();
   if (!mode && /^\[(?:3D|Diagram|Map|File):/i.test(text)) mode = 'normal';
   if (!mode) {
     if (/\b(?:latest|current|news|today|recent|what is happening|update on|search for|find information|search (?:the )?(?:web|internet|online)|look up|weather|real[- ]time)\b/i.test(text)) mode = 'search';

@@ -18,7 +18,7 @@ import { createRequire } from 'module';
 import dotenv from 'dotenv';
 import { buildPrompt, promptMode } from '../config/systemPrompt.js';
 import { buildMessages, checkRequest, ContextLimitError, geminiRequest, modelBudget, messageTokens, replyTokens, parseHistory } from '../utils/contextBudget.js';
-import { performWebSearch, needsLiveSearch, noResults, unavailable } from '../utils/webSearch.js';
+import { performWebSearch, needsLiveSearch, noResults, unavailable, searchQuery } from '../utils/webSearch.js';
 import { generateFileBuffer } from '../utils/fileGenerator.js';
 
 const require = createRequire(import.meta.url);
@@ -91,8 +91,22 @@ async function generate(req, res) {
         if(!project) throw new Error('Project access has ended.');
       }
     }
-    const mode = promptMode(message, requestedModel);
+    // Only the composer flag selects public search exclusively. Legacy tags may
+    // come from keyword detection on a connector task or an approval replay.
+    const webSearch = req.body.webSearch === '1' && !req.continuation;
+    const mode = webSearch ? 'search' : promptMode(message, requestedModel);
     const media = ['bytez-image', 'bytez-video', 'flux-tts'].includes(model);
+    if (webSearch) {
+      const query = message.trim().replace(/^\[Search:\s*([\s\S]*)\]$/i, '$1');
+      let content;
+      if (media) content = 'Choose a text model to search the web.';
+      else if (!searchQuery(query)) content = 'Type a web search query before sending.';
+      else if (/(?:^|\s)[@/][\w-]+(?=\s|$)/.test(query)) content = 'Turn off Web search to use apps or skills.';
+      if (content) {
+        res.end('data: ' + JSON.stringify({ content }) + '\n\ndata: [DONE]\n\n');
+        return;
+      }
+    }
     const hasImage = req.files?.[0]?.mimetype.startsWith('image/') && model !== 'groq';
     const budget = modelBudget(model, hasImage);
     const modelInput = budget.input;
@@ -172,7 +186,7 @@ async function generate(req, res) {
     if (!media) checkRequest(input - councilReserve, system, message);
     let extensions;
     try {
-      extensions = temporary ? {} : await runExtensions(req,res,MODELS[model],signal);
+      extensions = temporary || webSearch ? {} : await runExtensions(req,res,MODELS[model],signal);
       if (!extensions) return;
     } catch (error) {
       if (!signal.aborted) {
@@ -248,7 +262,7 @@ async function generate(req, res) {
     if ((autoSearch || mode === 'search') && !media && !extensions.context && !req.continuation) {
       progress('searching');
       try {
-        results = await performWebSearch(message, signal);
+        results = await performWebSearch(message, signal, { headlineFallback: webSearch });
       } catch {
         if (signal.aborted) return;
       }

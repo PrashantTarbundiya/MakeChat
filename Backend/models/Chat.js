@@ -18,6 +18,7 @@ const chatSchema = new mongoose.Schema({
     role: { type: String, enum: ['user', 'assistant'], required: true },
     content: { type: String, required: true },
     mode: { type: String, default: 'normal' },
+    webSearch: Boolean,
     thinking: { type: String },
     retryConnector: Boolean,
     thinkingMs: { type: Number, min: 0 },

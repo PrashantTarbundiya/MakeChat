@@ -69,6 +69,7 @@ export async function streamChat(run, chatId, message, files, options = {}) {
   const body = new FormData();
   body.append('message', message);
   body.append('model', run.model);
+  if (options.webSearch) body.append('webSearch', '1');
   if (options.fallback) body.append('fallback','1');
   if (options.recall) body.append('recall','1');
   if(options.temporary) body.append('temporary','1');

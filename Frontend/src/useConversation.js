@@ -2,7 +2,7 @@ import { connection } from './utils/apiFetch';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
-import { createGeneration, finishReply, promptFor } from './utils/generation';
+import { createGeneration, finishReply, promptFor, webSearchIssue } from './utils/generation';
 import { forkChat, loadChat, makeUserMessage, saveChat, streamChat } from './utils/chatRequests';
 import { createSaveQueue } from './utils/saveQueue';
 
@@ -78,14 +78,21 @@ export function useConversation(user, isShared, extensions, options) {
     setView(previous => previous.key === id ? { ...previous,key: id, messages: next } : previous);
   }
 
-  async function send(text, files, model, { editIndex, previous, decision } = {}) {
+  async function send(text, files, model, { editIndex, previous, decision, webSearch = false } = {}) {
     if (!user || user.id === 'guest' || !localStorage.getItem('token')) {
       window.location.href = '/login';
       return;
     }
     const jobs = runs.current;
     if (opening || saving.current || jobs.has(key)) return;
-    const prompt = promptFor(text, previous?.mode);
+    const prompt = promptFor(text, previous?.mode, webSearch);
+    if (webSearch) {
+      const issue = webSearchIssue(prompt.content, model);
+      if (issue) {
+        toast.error(issue);
+        return false;
+      }
+    }
     const job = createGeneration(model, prompt.mode, messages, prompt.content);
     job.projectId=view.projectId;
     const { signal } = job.controller;
@@ -98,6 +105,7 @@ export function useConversation(user, isShared, extensions, options) {
       await connection.wait(signal);
       const userMessage = previous ? null : await makeUserMessage(prompt, temporary ? null : files[0], signal);
       signal.throwIfAborted();
+      if (userMessage && webSearch) userMessage.webSearch = true;
       const next = previous ? messages.slice(0, -1)
         : [...messages.slice(0, editIndex ?? messages.length), userMessage];
       if (!id || draftProject || isShared) {
@@ -118,7 +126,9 @@ export function useConversation(user, isShared, extensions, options) {
       }
       job.messages = next;
       job.transition('streaming');
-      await streamChat(job, id, prompt.message, files, {...options,temporary,extensions:temporary?null:extensions,decision});
+      await streamChat(job, id, prompt.message, files, {
+        ...options, temporary, webSearch, extensions: temporary || webSearch ? null : extensions, decision,
+      });
     } catch (error) {
       outcome = signal.aborted ? 'stopped' : 'failed';
       if (!signal.aborted) toast.error(error.message || 'Could not generate a response.');
